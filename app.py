@@ -38,7 +38,7 @@ except Exception as _e:
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.join(
         os.environ.get("LOCALAPPDATA", os.path.dirname(sys.executable)),
-        "HomeBarPOS"
+        "BarPOS"
     )
     TEMPLATE_FOLDER = os.path.join(sys._MEIPASS, "templates")
     STATIC_FOLDER   = os.path.join(sys._MEIPASS, "static")

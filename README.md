@@ -162,13 +162,13 @@ Admins can mark each request resolved with one click.
 Requires Python 3.9+ installed with "Add to PATH" checked.
 
 Double-click **`build_exe.bat`**. It installs PyInstaller and compiles everything
-into `dist\HomeBarPOS\`. Takes 2–4 minutes.
+into `dist\BarPOS\`. Takes 2–4 minutes.
 
 To also produce a **single installer `.exe`** (adds a Desktop shortcut, Start Menu entry,
 and appears in Add/Remove Programs):
 
 1. Download NSIS free from [nsis.sourceforge.io](https://nsis.sourceforge.io/Download) and install it
-2. Run `build_exe.bat` again — it detects NSIS automatically and produces `HomeBarPOS_Setup.exe`
+2. Run `build_exe.bat` again — it detects NSIS automatically and produces `BarPOS_Setup.exe`
 
 ### Linux (natively)
 
@@ -181,11 +181,11 @@ sudo dnf install python3                  # Fedora / RHEL
 bash build_linux.sh
 ```
 
-Output is in `dist/HomeBarPOS/`. To run it:
+Output is in `dist/BarPOS/`. To run it:
 
 ```bash
-chmod +x dist/HomeBarPOS/HomeBarPOS   # first time only
-./dist/HomeBarPOS/HomeBarPOS
+chmod +x dist/BarPOS/BarPOS   # first time only
+./dist/BarPOS/BarPOS
 ```
 
 ### Linux (from Windows using WSL2)
@@ -228,7 +228,7 @@ bash build_linux.sh
 **Step 6 — Copy the output back to Windows**
 
 ```bash
-cp -r dist/HomeBarPOS /mnt/c/Users/YourName/Desktop/HomeBarPOS_Linux
+cp -r dist/BarPOS /mnt/c/Users/YourName/Desktop/BarPOS_Linux
 ```
 
 > The Linux binary only runs on Linux. The Windows `.exe` only runs on Windows.
@@ -327,8 +327,8 @@ database.py               SQLite schema, migrations, and helper functions
 launcher.py               Entry point for the compiled executable
 build_exe.bat             Build a standalone Windows executable
 build_linux.sh            Build a standalone Linux executable
-HomeBarPOS.spec           PyInstaller configuration
-HomeBarPOS_installer.nsi  NSIS script — packages dist\ into a single Setup.exe
+BarPOS.spec           PyInstaller configuration
+BarPOS_installer.nsi  NSIS script — packages dist\ into a single Setup.exe
 requirements.txt          Python dependencies
 static/
   app.js                  Register UI — tabs, search, colour picker, cart (vanilla JS)

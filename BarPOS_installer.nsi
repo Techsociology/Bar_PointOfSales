@@ -1,23 +1,27 @@
 ; ============================================================
 ;  Home Bar POS — NSIS Installer Script
-;  Builds a single HomeBarPOS_Setup.exe from dist\HomeBarPOS\
+;  Builds a single BarPOS_Setup.exe from dist\BarPOS\
 ;
 ;  Requirements:
-;    1. Run build_exe.bat first (creates dist\HomeBarPOS\)
+;    1. Run build_exe.bat first (creates dist\BarPOS\)
 ;    2. Install NSIS from https://nsis.sourceforge.io/Download
 ;    3. Right-click this .nsi file → "Compile NSIS script"
 ;       OR let build_exe.bat call makensis automatically.
 ; ============================================================
 
-!define APP_NAME    "Home Bar POS"
-!define APP_EXE     "HomeBarPOS.exe"
-!define APP_DIR     "HomeBarPOS"
-!define OUTPUT_FILE "HomeBarPOS_Setup.exe"
-!define INSTALL_DIR "$PROGRAMFILES\HomeBarPOS"
-!define REG_KEY     "Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeBarPOS"
+!define APP_NAME    "Bar POS"
+!define APP_EXE     "BarPOS.exe"
+!define APP_DIR     "BarPOS"
+!define INSTALL_DIR "$PROGRAMFILES\BarPOS"
+!define REG_KEY     "Software\Microsoft\Windows\CurrentVersion\Uninstall\BarPOS"
+; VERSION is passed in by the CI workflow via /DVERSION=x.y.z
+; When compiling locally without /DVERSION, fall back to "0.0.0"
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
 
 Name "${APP_NAME}"
-OutFile "${OUTPUT_FILE}"
+OutFile "BarPOS_Setup_${VERSION}.exe"
 InstallDir "${INSTALL_DIR}"
 InstallDirRegKey HKLM "${REG_KEY}" "InstallLocation"
 RequestExecutionLevel admin
@@ -34,7 +38,7 @@ UninstPage instfiles
 Section "Install"
     SetOutPath "$INSTDIR"
 
-    ; Copy everything from dist\HomeBarPOS\ into the install directory
+    ; Copy everything from dist\BarPOS\ into the install directory
     File /r "dist\${APP_DIR}\*.*"
 
     ; Write uninstaller
@@ -44,7 +48,7 @@ Section "Install"
     WriteRegStr   HKLM "${REG_KEY}" "DisplayName"      "${APP_NAME}"
     WriteRegStr   HKLM "${REG_KEY}" "UninstallString"  "$INSTDIR\Uninstall.exe"
     WriteRegStr   HKLM "${REG_KEY}" "InstallLocation"  "$INSTDIR"
-    WriteRegStr   HKLM "${REG_KEY}" "DisplayVersion"   "2.0"
+    WriteRegStr   HKLM "${REG_KEY}" "DisplayVersion"   "${VERSION}"
     WriteRegDWORD HKLM "${REG_KEY}" "NoModify"         1
     WriteRegDWORD HKLM "${REG_KEY}" "NoRepair"         1
 
@@ -79,5 +83,5 @@ Section "Uninstall"
     ; Remove registry keys
     DeleteRegKey HKLM "${REG_KEY}"
 
-    MessageBox MB_OK "Home Bar POS uninstalled.$\n$\nYour database (instance\bar_pos.db) was kept at:$\n$LOCALAPPDATA\HomeBarPOS\instance\"
+    MessageBox MB_OK "Home Bar POS uninstalled.$\n$\nYour database (instance\bar_pos.db) was kept at:$\n$LOCALAPPDATA\BarPOS\instance\"
 SectionEnd

@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 
 echo "============================================================"
-echo "  Home Bar POS — building HomeBarPOS (Linux)"
+echo "  Home Bar POS — building BarPOS (Linux)"
 echo "============================================================"
 echo
 
@@ -28,27 +28,27 @@ echo "Dependencies OK."
 echo
 
 echo "[2/3] Building with PyInstaller..."
-rm -rf build/HomeBarPOS dist/HomeBarPOS
+rm -rf build/BarPOS dist/BarPOS
 
 # Use the same spec file as Windows (paths use : on Linux, ; on Windows — spec handles both)
-python3 -m PyInstaller HomeBarPOS.spec --noconfirm
+python3 -m PyInstaller BarPOS.spec --noconfirm
 
 echo
 echo "[3/3] Done!"
 echo
 echo "============================================================"
-echo "  Your app folder:  dist/HomeBarPOS/"
-echo "  Your executable:  dist/HomeBarPOS/HomeBarPOS"
+echo "  Your app folder:  dist/BarPOS/"
+echo "  Your executable:  dist/BarPOS/BarPOS"
 echo "============================================================"
 echo
 echo "HOW TO DEPLOY:"
-echo "  1. Copy the entire dist/HomeBarPOS/ FOLDER to where you"
-echo "     want to keep it (e.g. ~/Desktop/HomeBarPOS/)."
+echo "  1. Copy the entire dist/BarPOS/ FOLDER to where you"
+echo "     want to keep it (e.g. ~/Desktop/BarPOS/)."
 echo "  2. Make the binary executable (only needed once):"
-echo "       chmod +x dist/HomeBarPOS/HomeBarPOS"
-echo "  3. Double-click it, or run: ./dist/HomeBarPOS/HomeBarPOS"
+echo "       chmod +x dist/BarPOS/BarPOS"
+echo "  3. Double-click it, or run: ./dist/BarPOS/BarPOS"
 echo "  4. Keep the terminal open while the register is running."
 echo
 echo "NOTE: 'instance/' (database) is created next to the binary"
-echo "  on first run. Keep it with the HomeBarPOS folder."
+echo "  on first run. Keep it with the BarPOS folder."
 echo

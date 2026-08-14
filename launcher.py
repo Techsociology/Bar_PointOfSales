@@ -2,7 +2,7 @@
 Desktop launcher for Bar POS.
 
 Run with:  python launcher.py
-Or as the compiled HomeBarPOS.exe / HomeBarPOS binary.
+Or as the compiled BarPOS.exe / BarPOS binary.
 
 Starts Waitress (production WSGI server) on port 5000,
 opens the browser automatically, and keeps the window

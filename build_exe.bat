@@ -30,18 +30,22 @@ if errorlevel 1 (echo. & echo pip install failed. & pause & exit /b 1)
 echo Dependencies OK. & echo.
 
 echo [2/4] Building with PyInstaller...
-if exist build\HomeBarPOS rmdir /s /q build\HomeBarPOS
-if exist dist\HomeBarPOS  rmdir /s /q dist\HomeBarPOS
+if exist build\BarPOS rmdir /s /q build\BarPOS
+if exist dist\BarPOS  rmdir /s /q dist\BarPOS
 
-%PY% -m PyInstaller HomeBarPOS.spec --noconfirm
-if errorlevel 1 (
-    echo.
-    echo BUILD FAILED. Common fixes:
-    echo  - Run again (sometimes a retry works)
-    echo  - Temporarily disable antivirus
-    echo  - Try: %PY% -m pip install --upgrade pyinstaller
-    pause & exit /b 1
-)
+%PY% -m PyInstaller BarPOS.spec --noconfirm
+
+if exist dist\BarPOS\BarPOS.exe goto :pyinstaller_ok
+
+echo.
+echo BUILD FAILED -- dist\BarPOS\BarPOS.exe was not created. Common fixes:
+echo  - Run again (sometimes a retry works)
+echo  - Temporarily disable antivirus
+echo  - Try: %PY% -m pip install --upgrade pyinstaller
+pause
+exit /b 1
+
+:pyinstaller_ok
 echo PyInstaller done. & echo.
 
 echo [3/4] Checking for NSIS to build installer...
@@ -51,7 +55,7 @@ if exist "C:\Program Files\NSIS\makensis.exe"       set NSIS=C:\Program Files\NS
 
 if "%NSIS%"=="" (
     echo NSIS not found -- skipping installer creation.
-    echo The app folder is ready at:  dist\HomeBarPOS\
+    echo The app folder is ready at:  dist\BarPOS\
     echo.
     echo To also get a single .exe installer:
     echo   1. Download NSIS free from https://nsis.sourceforge.io/Download
@@ -60,28 +64,28 @@ if "%NSIS%"=="" (
     goto :done_no_installer
 )
 
-echo NSIS found. Building HomeBarPOS_Setup.exe installer...
-"%NSIS%" HomeBarPOS_installer.nsi
+echo NSIS found. Building BarPOS_Setup.exe installer...
+"%NSIS%" BarPOS_installer.nsi
 if errorlevel 1 (
-    echo NSIS build failed -- check HomeBarPOS_installer.nsi
+    echo NSIS build failed -- check BarPOS_installer.nsi
     goto :done_no_installer
 )
 
 echo.
 echo ============================================================
 echo  [4/4] Done!
-echo  Installer: HomeBarPOS_Setup.exe  (share this single file)
-echo  App folder: dist\HomeBarPOS\     (also works standalone)
+echo  Installer: BarPOS_Setup.exe  (share this single file)
+echo  App folder: dist\BarPOS\     (also works standalone)
 echo ============================================================
 goto :end
 
 :done_no_installer
 echo ============================================================
 echo  [4/4] Done! (no installer -- NSIS not installed)
-echo  App folder:  dist\HomeBarPOS\
-echo  Executable:  dist\HomeBarPOS\HomeBarPOS.exe
+echo  App folder:  dist\BarPOS\
+echo  Executable:  dist\BarPOS\BarPOS.exe
 echo.
-echo  To run: double-click HomeBarPOS.exe inside that folder.
+echo  To run: double-click BarPOS.exe inside that folder.
 echo  The WHOLE folder is needed, not just the .exe.
 echo ============================================================
 

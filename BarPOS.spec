@@ -33,7 +33,6 @@ a = Analysis(
         'jinja2',
         'werkzeug',
         'sqlite3',
-        'pkg_resources.py2_warn',
     ],
     hookspath=[],
     hooksconfig={},
@@ -52,7 +51,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='HomeBarPOS',
+    name='BarPOS',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -72,5 +71,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='HomeBarPOS',
+    name='BarPOS',
 )

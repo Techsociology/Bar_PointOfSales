@@ -1,0 +1,137 @@
+name: Build Bar POS
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version tag for artifact names (e.g. 1.0.0)"
+        required: true
+        default: "1.0.0"
+      pre_release:
+        description: "Mark as pre-release?"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            build_script: build_exe.bat
+            platform: windows
+            artifact_path: dist/BarPOS
+          - os: ubuntu-latest
+            build_script: build_linux.sh
+            platform: linux
+            artifact_path: dist/BarPOS
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install NSIS (Windows installer)
+        if: matrix.os == 'windows-latest'
+        run: choco install nsis -y
+
+      - name: Make build script executable (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: chmod +x ${{ matrix.build_script }}
+
+      - name: Run build (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: cmd
+        run: ${{ matrix.build_script }} < nul
+
+      - name: Run build (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: ./${{ matrix.build_script }}
+
+      - name: Zip portable (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: Compress-Archive -Path "${{ matrix.artifact_path }}" -DestinationPath "BarPOS_windows_${{ inputs.version }}_portable.zip"
+
+      - name: Zip portable (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: zip -r "BarPOS_linux_${{ inputs.version }}_portable.zip" "${{ matrix.artifact_path }}"
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: BarPOS_${{ matrix.platform }}_${{ inputs.version }}_portable
+          path: BarPOS_${{ matrix.platform }}_${{ inputs.version }}_portable.zip
+          if-no-files-found: error
+
+      # //NSIS installer built here in CI — build_exe.bat is portable-only,//
+      # //so we invoke makensis explicitly and pass VERSION as a define.//
+      - name: Build Windows installer (NSIS)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $makensis = Get-Command makensis -ErrorAction SilentlyContinue
+          if (-not $makensis) {
+            $candidate = "C:\Program Files (x86)\NSIS\makensis.exe"
+            if (Test-Path $candidate) {
+              $makensis = $candidate
+            } else {
+              $candidate = "C:\Program Files\NSIS\makensis.exe"
+              if (Test-Path $candidate) { $makensis = $candidate }
+            }
+          } else {
+            $makensis = $makensis.Source
+          }
+
+          if (-not $makensis) {
+            Write-Error "makensis not found — NSIS install may have failed."
+            exit 1
+          }
+
+          Write-Host "Using makensis: $makensis"
+          & $makensis /DVERSION="${{ inputs.version }}" "BarPOS_installer.nsi"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "NSIS installer build failed (exit $LASTEXITCODE)."
+            exit $LASTEXITCODE
+          }
+
+      - name: Upload Windows installer
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: BarPOS_windows_${{ inputs.version }}_installer
+          path: BarPOS_Setup_${{ inputs.version }}.exe
+          if-no-files-found: warn
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: v${{ inputs.version }}
+          prerelease: ${{ inputs.pre_release }}
+          generate_release_notes: true
+          files: release-assets/**
+          fail_on_unmatched_files: false

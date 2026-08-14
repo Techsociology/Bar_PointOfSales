@@ -7,7 +7,7 @@ from werkzeug.security import generate_password_hash
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.join(
         os.environ.get("LOCALAPPDATA", os.path.dirname(sys.executable)),
-        "HomeBarPOS"
+        "BarPOS"
     )
 else:
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
