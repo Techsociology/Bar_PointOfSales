@@ -16,12 +16,6 @@ import time
 import webbrowser
 
 
-def resource_path(relative):
-    """Return absolute path — works both from source and inside a PyInstaller bundle."""
-    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base, relative)
-
-
 PORT = int(os.environ.get("PORT", 5000))
 
 

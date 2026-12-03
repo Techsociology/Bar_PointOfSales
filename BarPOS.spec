@@ -2,9 +2,6 @@
 # PyInstaller spec for Home Bar POS
 # Works for both Windows (build_exe.bat) and Linux (build_linux.sh)
 
-import sys
-from pathlib import Path
-
 block_cipher = None
 
 # Collect escpos data files (capabilities.json etc.) if the package is installed.
@@ -37,7 +34,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],   # escpos removed — it's now bundled properly with its data files
+    excludes=[],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,

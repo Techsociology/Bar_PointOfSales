@@ -1,6 +1,5 @@
 (function () {
   const products    = window.__PRODUCTS__    || [];
-  const currentUser = window.__CURRENT_USER__ || "";
 
   // ---- State ----
   let currentCategory = "all";

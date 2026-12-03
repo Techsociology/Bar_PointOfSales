@@ -20,7 +20,7 @@
 {% else %}
 
 <!-- Ticket tabs bar -->
-<div class="ticket-tabs-bar" id="ticketTabsBar">
+<div class="ticket-tabs-bar">
   <div class="ticket-tabs" id="ticketTabs"></div>
   <button type="button" class="btn btn-amber ticket-new-btn" id="newTicketBtn" title="New tab">+ New Tab</button>
 </div>
@@ -94,10 +94,10 @@
       <div id="compPanel" style="display:none; background:var(--bg-panel-2); border:1px solid var(--wood-line); border-radius:8px; padding:12px; margin-top:8px;">
         <div style="font-size:12px; color:var(--text-dim); margin-bottom:8px;">Discount / Comp</div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-type="pct" data-val="10">10% off</button>
-          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-type="pct" data-val="25">25% off</button>
-          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-type="pct" data-val="50">50% off</button>
-          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-type="pct" data-val="100">Comp (free)</button>
+          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-val="10">10% off</button>
+          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-val="25">25% off</button>
+          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-val="50">50% off</button>
+          <button type="button" class="btn btn-ghost btn-sm comp-preset" data-val="100">Comp (free)</button>
         </div>
         <div style="display:flex; gap:6px; align-items:center;">
           <span style="font-size:12px; color:var(--text-dim);">$</span>
@@ -284,7 +284,6 @@ function confirmClose(form) {
 
 <script>window.__PRODUCTS__     = {{ products_json | safe }};</script>
 <script>window.__OPEN_TICKETS__ = {{ open_tickets | tojson | safe }};</script>
-<script>window.__CURRENT_USER__ = {{ session.get('username') | tojson | safe }};</script>
 <script>
   window.__CARD_READER_LIVE__ = {{ 'true' if card_reader_live else 'false' }};
   window.__CARD_READER_TYPE__ = {{ card_reader_type | tojson | safe }};

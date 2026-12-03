@@ -309,7 +309,6 @@ def pos():
         "pos.html",
         shift=shift,
         categories=categories,
-        products=products,
         products_json=json.dumps(products_json),
         expected_cash=expected_cash,
         expected_tips=expected_tips,
@@ -883,9 +882,6 @@ def shift_report(shift_id):
         )
         del by_server[srv]["_items"]
 
-    cash_sales_old    = by_payment_sales.get("cash", 0)   # drink-only, for display
-    expected_cash_tips = cash_sales    # already computed above (includes cash tips)
-
     return render_template(
         "shift_report.html",
         shift=shift,
@@ -1167,19 +1163,6 @@ def alerts_page():
         ).fetchall()
         conn.close()
         return render_template("staff_alerts.html", my_alerts=my_alerts)
-
-@app.route("/admin/alerts")
-@admin_required
-def admin_alerts():
-    conn = db.get_db()
-    cash_alerts   = conn.execute(
-        "SELECT * FROM cash_discrepancies ORDER BY resolved ASC, id DESC"
-    ).fetchall()
-    other_alerts  = conn.execute(
-        "SELECT * FROM admin_alerts ORDER BY resolved ASC, id DESC"
-    ).fetchall()
-    conn.close()
-    return render_template("alerts.html", cash_alerts=cash_alerts, other_alerts=other_alerts)
 
 @app.route("/admin/alerts/<int:alert_id>/resolve", methods=["POST"])
 @admin_required
