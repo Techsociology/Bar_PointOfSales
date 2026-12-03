@@ -129,21 +129,6 @@ def init_db():
             value TEXT
         );
 
-        -- Generic admin alert log (cash discrepancies + bartender stock requests etc.)
-        CREATE TABLE IF NOT EXISTS admin_alerts (
-            id           INTEGER PRIMARY KEY AUTOINCREMENT,
-            alert_type   TEXT    NOT NULL DEFAULT 'cash',
-            title        TEXT    NOT NULL,
-            body         TEXT,
-            raised_by    TEXT,
-            shift_id     INTEGER,
-            created_at   TEXT    NOT NULL,
-            resolved     INTEGER NOT NULL DEFAULT 0,
-            resolved_by  TEXT,
-            resolved_at  TEXT,
-            FOREIGN KEY (shift_id) REFERENCES shifts(id)
-        );
-
         -- Refund records (separate from void — money goes back to customer)
         CREATE TABLE IF NOT EXISTS refunds (
             id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,9 +153,6 @@ def init_db():
 
         CREATE INDEX IF NOT EXISTS idx_cash_disc_resolved
             ON cash_discrepancies(resolved);
-
-        CREATE INDEX IF NOT EXISTS idx_admin_alerts_resolved
-            ON admin_alerts(resolved);
 
         CREATE INDEX IF NOT EXISTS idx_order_splits_order
             ON order_splits(order_id);
@@ -223,6 +205,10 @@ def init_db():
         c.execute("ALTER TABLE tickets ADD COLUMN note TEXT")
     if "color" not in ticket_cols:
         c.execute("ALTER TABLE tickets ADD COLUMN color TEXT")
+
+    # Migration: the stock-request feature was removed; drop its leftover table
+    # (its index goes with it). No-op on fresh databases.
+    c.execute("DROP TABLE IF EXISTS admin_alerts")
 
     conn.commit()
 

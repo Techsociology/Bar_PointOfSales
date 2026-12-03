@@ -163,14 +163,9 @@ def inject_globals():
     open_shift = get_open_shift(conn)
     unresolved_alerts = 0
     if session.get("role") == "admin":
-        # Count both legacy cash_discrepancies and new unified admin_alerts
-        r1 = conn.execute(
+        unresolved_alerts = conn.execute(
             "SELECT COUNT(*) as cnt FROM cash_discrepancies WHERE resolved = 0"
-        ).fetchone()
-        r2 = conn.execute(
-            "SELECT COUNT(*) as cnt FROM admin_alerts WHERE resolved = 0"
-        ).fetchone()
-        unresolved_alerts = r1["cnt"] + r2["cnt"]
+        ).fetchone()["cnt"]
     conn.close()
     return dict(
         current_user=session.get("username"),
@@ -1142,27 +1137,14 @@ def delete_modifier(modifier_id):
     return redirect(url_for("admin_products"))
 
 @app.route("/alerts")
-@login_required
+@admin_required
 def alerts_page():
-    conn     = db.get_db()
-    role     = session.get("role")
-    username = session.get("username")
-    if role == "admin":
-        cash_alerts  = conn.execute(
-            "SELECT * FROM cash_discrepancies ORDER BY resolved ASC, id DESC"
-        ).fetchall()
-        other_alerts = conn.execute(
-            "SELECT * FROM admin_alerts ORDER BY resolved ASC, id DESC"
-        ).fetchall()
-        conn.close()
-        return render_template("alerts.html", cash_alerts=cash_alerts, other_alerts=other_alerts)
-    else:
-        my_alerts = conn.execute(
-            "SELECT * FROM admin_alerts WHERE raised_by = ? ORDER BY id DESC",
-            (username,),
-        ).fetchall()
-        conn.close()
-        return render_template("staff_alerts.html", my_alerts=my_alerts)
+    conn = db.get_db()
+    cash_alerts = conn.execute(
+        "SELECT * FROM cash_discrepancies ORDER BY resolved ASC, id DESC"
+    ).fetchall()
+    conn.close()
+    return render_template("alerts.html", cash_alerts=cash_alerts)
 
 @app.route("/admin/alerts/<int:alert_id>/resolve", methods=["POST"])
 @admin_required
@@ -1448,48 +1430,6 @@ def api_card_names_save():
     db.set_setting(conn, "saved_card_names", json.dumps(names))
     conn.close()
     return jsonify({"success": True, "names": names})
-
-# ---- Stock-request / bartender alerts ----
-
-@app.route("/api/alert/stock-request", methods=["POST"])
-@csrf.exempt
-@login_required
-def api_stock_request():
-    """Bartender raises a stock-request alert that admins see on the Alerts page."""
-    data  = request.get_json(force=True)
-    item  = (data.get("item") or "").strip()[:120]
-    note  = (data.get("note") or "").strip()[:300]
-    if not item:
-        return jsonify({"error": "Item name required."}), 400
-    conn  = db.get_db()
-    shift = get_open_shift(conn)
-    conn.execute(
-        "INSERT INTO admin_alerts (alert_type, title, body, raised_by, shift_id, created_at) "
-        "VALUES ('stock_request', ?, ?, ?, ?, ?)",
-        (
-            f"Stock request: {item}",
-            note or None,
-            session.get("username"),
-            shift["id"] if shift else None,
-            db.now_iso(),
-        ),
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({"success": True})
-
-@app.route("/admin/alerts/<int:alert_id>/resolve-unified", methods=["POST"])
-@admin_required
-def resolve_unified_alert(alert_id):
-    conn = db.get_db()
-    conn.execute(
-        "UPDATE admin_alerts SET resolved = 1, resolved_by = ?, resolved_at = ? WHERE id = ?",
-        (session.get("username"), db.now_iso(), alert_id),
-    )
-    conn.commit()
-    conn.close()
-    flash("Alert marked as resolved.", "success")
-    return redirect(url_for("alerts_page"))
 
 # ---- Receipt printing ----
 

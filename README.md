@@ -57,8 +57,7 @@ tablet, or laptop on the same WiFi. No cloud subscription, no monthly fees.
 
 | | |
 |---|---|
-| 🚨 **Alerts** | Cash discrepancies for admins; stock-request alerts from bartenders |
-| 📦 **Stock Requests** | Bartenders flag low stock directly from the register — appears in admin Alerts panel |
+| 🚨 **Alerts** | Cash discrepancies flagged for admins to review and resolve |
 | 🔒 **Audit Log** | Every void, refund, and tax-rate change is timestamped and attributed |
 | 🔐 **Security** | CSRF protection on all forms; passwords hashed with Werkzeug; no raw card data stored |
 
@@ -139,15 +138,6 @@ Go to **Admin → Settings → Receipt Printer** to configure:
 - **Network** — printer connected over WiFi/Ethernet (enter IP and port, default 9100)
 - **USB (auto)** — printer on `/dev/usb/lp0` (Linux/Mac plug-and-play)
 - **USB (manual)** — enter vendor and product ID in hex (e.g. `04b8` / `0202` for Epson)
-
----
-
-## Bartender stock requests
-
-Staff can flag low stock directly from the **Stock** tab in the navigation.
-They enter an item name and an optional note; the request appears immediately
-in the admin **Alerts** panel alongside cash-discrepancy alerts.
-Admins can mark each request resolved with one click.
 
 ---
 
@@ -342,7 +332,6 @@ templates/
   shifts.html             Shift list
   shift_report.html       Shift detail and cash reconciliation
   alerts.html             Admin alerts panel
-  staff_alerts.html       Staff stock-request form
   products.html           Product/category/modifier management
   users.html              User management
   card_reader.html        Card reader settings

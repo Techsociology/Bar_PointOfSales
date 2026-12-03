@@ -3,50 +3,6 @@
 {% block content %}
 <div class="panel">
 
-  <!-- ── Bartender / Stock Alerts ── -->
-  <div class="panel-head">
-    <h2>Bartender Alerts</h2>
-  </div>
-  <p style="color:var(--text-dim); font-size:13px; margin-top:0;">
-    Stock requests and other messages raised by staff during a shift.
-  </p>
-  {% if other_alerts %}
-  <table class="data-table" style="margin-bottom:32px;">
-    <thead>
-      <tr><th>#</th><th>Type</th><th>When</th><th>By</th><th>Title</th><th>Note</th><th>Status</th><th></th></tr>
-    </thead>
-    <tbody>
-    {% for a in other_alerts %}
-    <tr class="{{ '' if a.resolved else 'alert-row' }}">
-      <td>{{ a.id }}</td>
-      <td><span class="badge">{{ a.alert_type }}</span></td>
-      <td>{{ a.created_at }}</td>
-      <td>{{ a.raised_by or '—' }}</td>
-      <td>{{ a.title }}</td>
-      <td style="color:var(--text-dim); font-size:12px;">{{ a.body or '—' }}</td>
-      <td>
-        {% if a.resolved %}
-          <span class="badge">Resolved by {{ a.resolved_by }}</span>
-        {% else %}
-          <span class="badge badge-open">Unresolved</span>
-        {% endif %}
-      </td>
-      <td>
-        {% if not a.resolved %}
-        <form method="post" action="{{ url_for('resolve_unified_alert', alert_id=a.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button type="submit" class="btn btn-ghost btn-sm">Resolve</button>
-        </form>
-        {% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="empty-msg" style="margin-bottom:32px;">No bartender alerts yet.</p>
-  {% endif %}
-
   <!-- ── Cash Discrepancy Alerts ── -->
   <div class="panel-head">
     <h2>Cash Discrepancy Alerts</h2>

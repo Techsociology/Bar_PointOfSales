@@ -44,8 +44,6 @@
         <a href="{{ url_for('admin_audit_log') }}">Audit Log</a>
       </div>
     </div>
-    {% else %}
-    <a href="{{ url_for('alerts_page') }}" class="{{ 'active' if request.endpoint == 'alerts_page' }}">Stock</a>
     {% endif %}
   </nav>
   <div class="topbar-right">
