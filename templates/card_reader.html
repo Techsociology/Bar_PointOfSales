@@ -23,13 +23,9 @@
     <label>Reader type
       <select name="reader_type" id="readerTypeSelect">
         <option value="stripe" {% if settings.type == 'stripe' %}selected{% endif %}>Stripe Terminal</option>
-        <option value="square" {% if settings.type == 'square' %}selected{% endif %} disabled>Square Terminal 🚧 Planned</option>
+        <option value="square" {% if settings.type == 'square' %}selected{% endif %}>Square Terminal</option>
       </select>
     </label>
-    <p style="font-size:12px;color:var(--text-dim);margin:0 0 10px;">
-      🚧 <strong>Square Terminal</strong> integration is planned for a future release.
-      Only Stripe Terminal is functional today.
-    </p>
 
     <!-- Stripe fields -->
     <div id="stripeFields" style="display:none;">
@@ -83,11 +79,22 @@
         </span>
         {% endif %}
       </label>
+      <label>Environment
+        <select name="square_env">
+          <option value="production" {% if settings.square_env != 'sandbox' %}selected{% endif %}>Production (real cards)</option>
+          <option value="sandbox" {% if settings.square_env == 'sandbox' %}selected{% endif %}>Sandbox (testing, no hardware)</option>
+        </select>
+        <span style="font-size:11px; color:var(--text-dim);">
+          The token and Device ID must match the environment. Sandbox test devices:
+          <code>9fa747a2-25ff-48ee-b078-04381f7c828f</code> (approves) ·
+          <code>841100b9-ee60-4537-9bcf-e30b2ba5e215</code> (declines).
+        </span>
+      </label>
       <label>Square Device ID
         <input type="text" name="reader_id" value="{{ settings.reader_id }}"
-               placeholder="device:xxxxxxxxxxxx">
+               placeholder="Device ID from pairing (Terminal API device code)">
         <span style="font-size:11px; color:var(--text-dim);">
-          Square Dashboard → Devices. Select your Terminal → Device ID.
+          Created by pairing the Terminal via the Square Devices API (POST /v2/devices/codes). Not the serial number.
         </span>
       </label>
     </div>
@@ -173,24 +180,27 @@
     squareF.style.display = v === "square" ? "" : "none";
     stripeI.style.display = v === "stripe" ? "" : "none";
     squareI.style.display = v === "square" ? "" : "none";
-    if (v === "stripe") checkReaderStatus();
-    else statusBar.style.display = "none";
+    // Disable the hidden section's inputs so duplicate field names aren't submitted
+    [[stripeF, v !== "stripe"], [squareF, v !== "square"]].forEach(function(p) {
+      p[0].querySelectorAll("input,select").forEach(function(el) { el.disabled = p[1]; });
+    });
+    checkReaderStatus();
   }
   sel.addEventListener("change", update);
 
   function checkReaderStatus() {
     statusBar.style.display = "flex";
     statusDot.textContent  = "⏳";
-    statusText.textContent = "Checking reader…";
+    statusText.textContent = "Checking reader… (save settings first if you changed them)";
     statusBar.style.background = "var(--panel-bg, #2a2118)";
     statusBar.style.border = "1px solid var(--wood-line)";
 
-    fetch("/api/stripe/reader-status")
+    fetch(sel.value === "square" ? "/api/square/reader-status" : "/api/stripe/reader-status")
       .then(function(r) { return r.json(); })
       .then(function(d) {
         if (d.available && d.status === "online") {
           statusDot.textContent  = "🟢";
-          statusText.textContent = "Reader online" + (d.label ? " — " + d.label : "");
+          statusText.textContent = "Reader ready" + (d.label ? " — " + d.label : "");
           statusBar.style.background = "rgba(34,197,94,0.12)";
           statusBar.style.border = "1px solid rgba(34,197,94,0.4)";
         } else if (d.available) {

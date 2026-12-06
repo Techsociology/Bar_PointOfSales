@@ -2,6 +2,9 @@ import os
 import sys
 import json
 import secrets
+import uuid
+import urllib.request
+import urllib.error
 from functools import wraps
 from datetime import datetime
 
@@ -1253,6 +1256,8 @@ def admin_card_reader():
         db.set_setting(conn, "card_reader_enabled",   "1" if request.form.get("enabled") else "0")
         db.set_setting(conn, "card_reader_type",      request.form.get("reader_type", "stripe"))
         db.set_setting(conn, "card_reader_reader_id", request.form.get("reader_id", "").strip())
+        db.set_setting(conn, "card_reader_square_env",
+                       "sandbox" if request.form.get("square_env") == "sandbox" else "production")
         # Only overwrite the stored key if the user typed a real new one,
         # or explicitly cleared it
         submitted_key = request.form.get("api_key", "").strip()
@@ -1273,6 +1278,7 @@ def admin_card_reader():
         "api_key":      _API_KEY_PLACEHOLDER if raw_key else "",
         "api_key_saved": bool(raw_key),
         "reader_id":    db.get_setting(conn, "card_reader_reader_id", ""),
+        "square_env":   db.get_setting(conn, "card_reader_square_env", "production"),
     }
     conn.close()
     return render_template("card_reader.html", settings=settings)
@@ -1384,6 +1390,118 @@ def stripe_reader_status():
     except RuntimeError as e:
         return jsonify({"available": False, "error": str(e)})
     except Exception as e:
+        return jsonify({"available": False, "error": str(e)})
+
+# ---- Square Terminal API ----
+# Uses plain HTTPS (urllib) so no extra dependency is needed.
+# Docs: https://developer.squareup.com/docs/terminal-api/square-terminal-payments
+
+_SQUARE_VERSION = "2024-12-18"
+
+def _square_request(method, path, body=None):
+    """Call the Square REST API with the saved token. Returns parsed JSON.
+    Raises RuntimeError with a human-readable message on any failure."""
+    conn  = db.get_db()
+    token = db.get_setting(conn, "card_reader_api_key", "")
+    env   = db.get_setting(conn, "card_reader_square_env", "production")
+    conn.close()
+    if not token:
+        raise RuntimeError("No Square access token saved — go to Admin → Card Reader.")
+    base = ("https://connect.squareupsandbox.com" if env == "sandbox"
+            else "https://connect.squareup.com")
+    req = urllib.request.Request(
+        base + path,
+        data=json.dumps(body).encode("utf-8") if body is not None else None,
+        method=method,
+        headers={
+            "Authorization":  "Bearer " + token,
+            "Square-Version": _SQUARE_VERSION,
+            "Content-Type":   "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            errs = json.loads(e.read().decode("utf-8")).get("errors", [])
+            msg = "; ".join(x.get("detail") or x.get("code", "") for x in errs)
+        except Exception:
+            msg = ""
+        raise RuntimeError("Square error (%s): %s" % (e.code, msg or e.reason))
+    except urllib.error.URLError as e:
+        raise RuntimeError("Could not reach Square: %s" % e.reason)
+
+@app.route("/api/square/create-checkout", methods=["POST"])
+@login_required
+def square_create_checkout():
+    """Send a Terminal Checkout to the configured Square Terminal."""
+    data = request.get_json(force=True)
+    try:
+        amount = float(data.get("amount") or 0)
+    except (TypeError, ValueError):
+        amount = 0
+    if amount <= 0:
+        return jsonify({"error": "Invalid amount"}), 400
+    try:
+        conn = db.get_db()
+        device_id = db.get_setting(conn, "card_reader_reader_id", "")
+        conn.close()
+        if not device_id:
+            return jsonify({"error": "No Square Device ID saved — go to Admin → Card Reader."}), 400
+        res = _square_request("POST", "/v2/terminals/checkouts", {
+            "idempotency_key": str(uuid.uuid4()),
+            "checkout": {
+                "amount_money": {"amount": int(round(amount * 100)), "currency": "USD"},
+                "device_options": {"device_id": device_id, "skip_receipt_screen": False},
+                "reference_id": "barpos-" + datetime.now().strftime("%Y%m%d%H%M%S"),
+            },
+        })
+        co = res.get("checkout", {})
+        return jsonify({"checkout_id": co.get("id"), "status": co.get("status")})
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/square/checkout-status/<checkout_id>", methods=["GET"])
+@login_required
+def square_checkout_status(checkout_id):
+    """Poll a checkout. status: PENDING | IN_PROGRESS | CANCEL_REQUESTED | CANCELED | COMPLETED"""
+    try:
+        res = _square_request("GET", "/v2/terminals/checkouts/" + urllib.request.quote(checkout_id, safe=""))
+        co = res.get("checkout", {})
+        return jsonify({
+            "status":        co.get("status"),
+            "cancel_reason": co.get("cancel_reason"),
+            "payment_ids":   co.get("payment_ids", []),
+        })
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/square/cancel-checkout/<checkout_id>", methods=["POST"])
+@login_required
+def square_cancel_checkout(checkout_id):
+    try:
+        res = _square_request("POST", "/v2/terminals/checkouts/" + urllib.request.quote(checkout_id, safe="") + "/cancel")
+        return jsonify({"status": res.get("checkout", {}).get("status")})
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/square/reader-status", methods=["GET"])
+@login_required
+def square_reader_status():
+    """Validates the token (lists locations). Square has no cheap per-device ping,
+    so 'online' here means: credentials work and a Device ID is saved."""
+    try:
+        conn = db.get_db()
+        device_id = db.get_setting(conn, "card_reader_reader_id", "")
+        conn.close()
+        if not device_id:
+            return jsonify({"available": False, "error": "No Device ID configured."})
+        res = _square_request("GET", "/v2/locations")
+        locs = res.get("locations", [])
+        return jsonify({"available": True, "status": "online",
+                        "label": locs[0].get("name", "") if locs else ""})
+    except RuntimeError as e:
         return jsonify({"available": False, "error": str(e)})
 
 # ---- Saved card names (names on file) ----

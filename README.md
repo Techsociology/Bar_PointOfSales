@@ -30,7 +30,7 @@ tablet, or laptop on the same WiFi. No cloud subscription, no monthly fees.
 | 🔍 **Drink Search** | Fuzzy search — type part of a name to instantly filter the product grid |
 | ⚡ **Split Payment** | Divide a bill across cash, card, and more |
 | 💰 **Comp & Discount** | Apply a discount at checkout; recorded per-order |
-| 💳 **Card Reader** *(Beta)* | Stripe Terminal (live) · Square Terminal 🚧 Planned |
+| 💳 **Card Reader** *(Beta)* | Stripe Terminal (live) · Square Terminal (Beta) |
 | 🖨️ **Receipt Printer** | ESC/POS network, USB, or browser-print fallback |
 | 🗑️ **Void Orders** | Admin only, permanent, recorded in the audit log |
 | ↩️ **Refunds** | Partial or full refund with method (original / cash / card / store credit) and reason — separate from void |
@@ -279,10 +279,21 @@ Stripe Terminal reader.
 > **No physical reader yet?** Stripe supports a simulated reader for testing —
 > see [Stripe's Terminal quickstart](https://stripe.com/docs/terminal/quickstart).
 
-### Square Terminal 🚧 Planned
+### Square Terminal (Beta)
 
-Square Terminal integration is planned for a future release. The option appears
-in the card reader settings but charging is not yet functional.
+Charges are sent to a Square Terminal via the Terminal API; the POS polls until the
+customer pays, then saves the order as a card sale.
+
+1. Create an app at [developer.squareup.com](https://developer.squareup.com) and copy its
+   access token (Sandbox or Production).
+2. Pair your Terminal with a device code (`POST /v2/devices/codes`, product type
+   `TERMINAL_API`). Once paired, the code's `device_id` is your **Device ID**.
+3. In the POS: **Admin → Card Reader** → Square Terminal → paste token + Device ID,
+   pick Sandbox or Production, tick *Enable*, save.
+
+> **Testing without hardware:** choose *Sandbox* and use Square's test device IDs
+> shown on the settings page (one approves, one declines).
+> The access token is stored in `instance/bar_pos.db` — never commit it.
 
 ---
 

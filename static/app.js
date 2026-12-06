@@ -779,7 +779,90 @@
   });
 
   // ---- Card Reader flow ----
+  // Square Terminal: create checkout, poll until COMPLETED / CANCELED.
+  async function runSquareCharge(amount) {
+    return new Promise((resolve, reject) => {
+      const modal    = document.getElementById("cardReaderModal");
+      const statusEl = document.getElementById("cardReaderStatus");
+      const spinner  = document.getElementById("cardReaderSpinner");
+      const testBtns = document.getElementById("cardReaderTestBtns");
+      const cancelBtn= document.getElementById("cardReaderCancel");
+      const hdrs = { "Content-Type": "application/json", "X-CSRFToken": getCSRFToken() };
+
+      statusEl.textContent = "Sending $" + amount.toFixed(2) + " to Square Terminal…";
+      spinner.textContent  = "⏳";
+      testBtns.style.display = "none";
+      modal.style.display  = "flex";
+
+      let settled = false, checkoutId = null, timer = null, failures = 0;
+      const deadline = Date.now() + 5 * 60 * 1000;   // give up polling after 5 min
+
+      function done(ok, err) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        modal.style.display = "none";
+        if (ok) resolve(); else reject(err || "Card reader cancelled.");
+      }
+
+      cancelBtn.onclick = () => {
+        if (checkoutId) {
+          fetch("/api/square/cancel-checkout/" + encodeURIComponent(checkoutId),
+                { method: "POST", headers: hdrs }).catch(() => {});
+        }
+        done(false, "Cancelled.");
+      };
+
+      function poll() {
+        if (settled) return;
+        if (Date.now() > deadline) { done(false, "Timed out waiting for the terminal."); return; }
+        fetch("/api/square/checkout-status/" + encodeURIComponent(checkoutId))
+          .then(r => r.json())
+          .then(d => {
+            if (settled) return;
+            if (d.error) {
+              // tolerate a few transient failures, then surface the real error
+              if (++failures >= 4) { done(false, "Could not read payment status: " + d.error); return; }
+              timer = setTimeout(poll, 3000); return;
+            }
+            failures = 0;
+            console.log("[square] checkout", checkoutId, "status:", d.status, d.cancel_reason || "");
+            if (d.status === "COMPLETED") {
+              statusEl.textContent = "✅ Payment approved!";
+              spinner.textContent  = "✅";
+              setTimeout(() => done(true), 800);
+            } else if (d.status === "CANCELED") {
+              const why = d.cancel_reason === "BUYER_CANCELED" ? "Customer cancelled."
+                        : d.cancel_reason === "TIMED_OUT" ? "Terminal timed out." : "Payment cancelled/declined.";
+              done(false, why);
+            } else {
+              statusEl.textContent = (d.status === "IN_PROGRESS"
+                ? "Customer is paying on the terminal…"
+                : "Waiting for card on the terminal…") + " (Square status: " + d.status + ")";
+              timer = setTimeout(poll, 2000);
+            }
+          })
+          .catch(() => {
+            if (++failures >= 4) { done(false, "Lost connection while checking payment status."); return; }
+            timer = setTimeout(poll, 3000);
+          });
+      }
+
+      fetch("/api/square/create-checkout", { method: "POST", headers: hdrs, body: JSON.stringify({ amount }) })
+        .then(r => r.json())
+        .then(data => {
+          if (data.error) { done(false, data.error); return; }
+          checkoutId = data.checkout_id;
+          statusEl.textContent = "Waiting for card on the terminal…";
+          spinner.textContent  = "💳";
+          timer = setTimeout(poll, 2000);
+        })
+        .catch(err => done(false, "Network error: " + err));
+    });
+  }
+
   async function runCardReaderCharge(amount) {
+    if (window.__CARD_READER_TYPE__ === "square") return runSquareCharge(amount);
     return new Promise((resolve, reject) => {
       const modal    = document.getElementById("cardReaderModal");
       const statusEl = document.getElementById("cardReaderStatus");
