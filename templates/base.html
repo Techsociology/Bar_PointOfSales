@@ -35,9 +35,10 @@
     <a href="{{ url_for('admin_users') }}" class="{{ 'active' if request.endpoint == 'admin_users' }}">Users</a>
     <!-- Settings dropdown -->
     <div class="nav-dropdown">
-      <button class="nav-dropdown-btn {{ 'active' if request.endpoint in ['admin_card_reader','admin_receipt_printer','admin_receipt_settings','admin_tax','admin_audit_log'] }}">Settings ▾</button>
+      <button class="nav-dropdown-btn {{ 'active' if request.endpoint in ['admin_card_reader','admin_card_charges','admin_receipt_printer','admin_receipt_settings','admin_tax','admin_audit_log'] }}">Settings ▾</button>
       <div class="nav-dropdown-menu">
         <a href="{{ url_for('admin_card_reader') }}">Card Reader <span style="font-size:10px;opacity:0.6;">(Beta)</span></a>
+        <a href="{{ url_for('admin_card_charges') }}">Card Charges</a>
         <a href="{{ url_for('admin_receipt_printer') }}">Receipt Printer</a>
         <a href="{{ url_for('admin_receipt_settings') }}">Receipt Designer</a>
         <a href="{{ url_for('admin_tax') }}">Tax Settings</a>

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Card Charges — Bar POS{% endblock %}
+{% block content %}
+<div class="panel">
+  <div class="panel-head">
+    <h2>Card Charges</h2>
+    <span style="font-size:12px;color:var(--text-dim);">Last 200 terminal payments (Square and Stripe)</span>
+  </div>
+
+  {% if unmatched %}
+  <div style="margin-bottom:16px;padding:12px 16px;border-radius:8px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);font-size:13px;">
+    <strong>⚠ {{ unmatched|length }} completed card charge{{ 's' if unmatched|length != 1 }} with no order.</strong>
+    The customer was charged but no sale was saved. Either re-enter the sale and note the payment ID,
+    or refund the payment in your Square or Stripe dashboard (search the payment ID).
+  </div>
+  {% endif %}
+  {% if unknown %}
+  <div style="margin-bottom:16px;padding:12px 16px;border-radius:8px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.4);font-size:13px;">
+    {{ unknown|length }} checkout{{ 's' if unknown|length != 1 }} never reached a final status here. Use <em>Refresh</em> to ask the provider what happened.
+  </div>
+  {% endif %}
+
+  <table class="data-table">
+    <thead>
+      <tr><th>When</th><th>Provider</th><th>By</th><th>Amount</th><th>Status</th><th>Order</th><th>Payment ID</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td style="font-size:12px;color:var(--text-dim);white-space:nowrap;">{{ r.created_at }}</td>
+        <td>{{ r.provider|capitalize }}</td>
+        <td>{{ r.created_by or '—' }}</td>
+        <td>${{ '%.2f' % (r.amount_cents / 100) }}</td>
+        <td>
+          {% if r.status == 'COMPLETED' and not r.order_id %}<span style="color:#e3a08d;">⚠ COMPLETED, no order</span>
+          {% else %}{{ r.status }}{% endif %}
+        </td>
+        <td>{% if r.order_id %}<a href="{{ url_for('order_detail', order_id=r.order_id) }}">#{{ r.order_id }}</a>{% else %}—{% endif %}</td>
+        <td style="font-family:monospace;font-size:12px;">{{ r.payment_ids or '—' }}</td>
+        <td>
+          {% if not r.order_id and r.status != 'COMPLETED' %}
+          <form method="post" action="{{ url_for('admin_card_charge_refresh', checkout_id=r.checkout_id) }}" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-ghost btn-sm">Refresh</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" style="color:var(--text-dim);">No card charges yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -12,8 +12,31 @@
 
 
 
+  {% if settings.ack != '1' %}
+  <!-- Shown until acknowledged once; after that it collapses to the one-line tag below -->
+  <div style="max-width:480px;margin-bottom:14px;padding:12px 14px;border-radius:8px;font-size:13px;line-height:1.5;
+              background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.5);">
+    ⚠️ <strong>Experimental.</strong> Card reader support has only been tested against simulators/sandbox,
+    never with real cards or hardware. A bug can charge a customer without recording the sale, or the reverse.
+    Run a real $1 charge and refund it before using it on a live shift, and keep a fallback way to take payment.
+  </div>
+  {% else %}
+  <p style="max-width:480px;margin:0 0 14px;font-size:12px;color:var(--text-dim);"
+     title="Tested only against simulators/sandbox. Run a real $1 charge and refund it before a live shift.">
+    ⚠️ Experimental — acknowledged. Check <a href="{{ url_for('admin_card_charges') }}">Card Charges</a> regularly.
+  </p>
+  {% endif %}
+
   <form method="post" class="stack" style="max-width:480px;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if settings.ack != '1' %}
+    <label style="flex-direction:row; align-items:flex-start; gap:10px; font-size:14px;">
+      <input type="checkbox" name="experimental_ack"
+             style="width:18px; height:18px; accent-color:var(--amber); margin-top:2px;">
+      <span>I understand this feature is experimental and untested with real payments, and I accept
+      responsibility for using it.</span>
+    </label>
+    {% endif %}
     <label style="flex-direction:row; align-items:center; gap:10px; font-size:14px;">
       <input type="checkbox" name="enabled" {% if settings.enabled == '1' %}checked{% endif %}
              style="width:18px; height:18px; accent-color:var(--amber);">

@@ -287,6 +287,7 @@ function confirmClose(form) {
 <script>
   window.__CARD_READER_LIVE__ = {{ 'true' if card_reader_live else 'false' }};
   window.__CARD_READER_TYPE__ = {{ card_reader_type | tojson | safe }};
+  window.__TAX_RATE__ = {{ tax_rate | tojson | safe }};
 </script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 {% endif %}

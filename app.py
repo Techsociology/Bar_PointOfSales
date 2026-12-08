@@ -102,6 +102,24 @@ def admin_required(view):
         return view(*args, **kwargs)
     return wrapped
 
+def card_reader_active(conn):
+    """Card reader is usable only if enabled AND the admin acknowledged it is experimental."""
+    return (db.get_setting(conn, "card_reader_enabled", "0") == "1"
+            and db.get_setting(conn, "card_reader_experimental_ack", "0") == "1")
+
+def card_reader_gate(view):
+    """Server-side kill switch: payment routes refuse to run unless the flag is on."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        conn = db.get_db()
+        active = card_reader_active(conn)
+        conn.close()
+        if not active:
+            return jsonify({"error": "Card reader integration is disabled (experimental). "
+                                     "An admin can enable it in Admin → Card Reader."}), 403
+        return view(*args, **kwargs)
+    return wrapped
+
 def get_open_shift(conn):
     return conn.execute(
         "SELECT * FROM shifts WHERE status = 'open' ORDER BY id DESC LIMIT 1"
@@ -283,7 +301,8 @@ def pos():
     cr_enabled       = db.get_setting(conn, "card_reader_enabled", "0") == "1"
     cr_type          = db.get_setting(conn, "card_reader_type", "stripe")
     cr_key           = db.get_setting(conn, "card_reader_api_key", "")
-    card_reader_live = cr_enabled and bool(cr_key)
+    card_reader_live = card_reader_active(conn) and bool(cr_key)
+    pos_tax_rate     = float(db.get_setting(conn, "tax_rate", "0") or "0")
     conn.close()
 
     mods_by_product = {}
@@ -314,6 +333,7 @@ def pos():
         open_tickets=open_tickets,
         card_reader_live=card_reader_live,
         card_reader_type=cr_type,
+        tax_rate=pos_tax_rate,
     )
 
 @app.route("/api/order", methods=["POST"])
@@ -357,6 +377,16 @@ def api_create_order():
 
     cur = conn.cursor()
 
+    card_checkout_id = (data.get("card_checkout_id") or "").strip()
+    payment_ref = None
+    if card_checkout_id and not splits:
+        payment_ref, card_warn, card_err = _verify_card_checkout(conn, card_checkout_id, total)
+        if card_err:
+            conn.close()
+            return jsonify({"error": card_err + " If the customer was charged, see Admin → Card Charges."}), 400
+        if card_warn:
+            note = (note + " | " + card_warn).strip(" |") if note else card_warn
+
     if splits:
         # Validate split totals match order total (within a cent)
         split_sum = sum(float(s.get("amount", 0)) for s in splits)
@@ -373,11 +403,13 @@ def api_create_order():
         splits = []
 
     cur.execute(
-        "INSERT INTO orders (shift_id, created_at, created_by, total, payment_method, note, tip, discount, tax) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (shift["id"], db.now_iso(), session.get("username"), total, payment_method, note, tip, discount, tax),
+        "INSERT INTO orders (shift_id, created_at, created_by, total, payment_method, note, tip, discount, tax, payment_ref) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (shift["id"], db.now_iso(), session.get("username"), total, payment_method, note, tip, discount, tax, payment_ref),
     )
     order_id = cur.lastrowid
+    if card_checkout_id and payment_ref is not None:
+        cur.execute("UPDATE card_charges SET order_id = ? WHERE checkout_id = ?", (order_id, card_checkout_id))
 
     # Persist split amounts so compute_shift_cash can correctly attribute cash vs card
     for s in splits:
@@ -585,6 +617,16 @@ def api_ticket_checkout(ticket_id):
     if order_note:
         base_note = base_note + " | " + order_note
 
+    card_checkout_id = (data.get("card_checkout_id") or "").strip()
+    payment_ref = None
+    if card_checkout_id and not splits:
+        payment_ref, card_warn, card_err = _verify_card_checkout(conn, card_checkout_id, total)
+        if card_err:
+            conn.close()
+            return jsonify({"error": card_err + " If the customer was charged, see Admin → Card Charges."}), 400
+        if card_warn:
+            base_note = base_note + " | " + card_warn
+
     if splits:
         split_sum = sum(float(s.get("amount", 0)) for s in splits)
         if abs(split_sum - total) > 0.02:
@@ -598,11 +640,13 @@ def api_ticket_checkout(ticket_id):
 
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO orders (shift_id, created_at, created_by, total, payment_method, note, tip, discount, tax) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (shift["id"], db.now_iso(), session.get("username"), total, payment_method, base_note, tip, discount, tax),
+        "INSERT INTO orders (shift_id, created_at, created_by, total, payment_method, note, tip, discount, tax, payment_ref) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (shift["id"], db.now_iso(), session.get("username"), total, payment_method, base_note, tip, discount, tax, payment_ref),
     )
     order_id = cur.lastrowid
+    if card_checkout_id and payment_ref is not None:
+        cur.execute("UPDATE card_charges SET order_id = ? WHERE checkout_id = ?", (order_id, card_checkout_id))
 
     # Persist split amounts for accurate cash accounting
     for s in splits:
@@ -1253,7 +1297,15 @@ _API_KEY_PLACEHOLDER = "••••••••"   # sentinel — never stored,
 def admin_card_reader():
     conn = db.get_db()
     if request.method == "POST":
-        db.set_setting(conn, "card_reader_enabled",   "1" if request.form.get("enabled") else "0")
+        wants_enabled = bool(request.form.get("enabled"))
+        # once acknowledged it stays acknowledged: the tick-box is only shown until then
+        ack           = bool(request.form.get("experimental_ack")) or \
+                        db.get_setting(conn, "card_reader_experimental_ack", "0") == "1"
+        if wants_enabled and not ack:
+            wants_enabled = False
+            flash("Card reader NOT enabled: you must tick the experimental-feature acknowledgement.", "error")
+        db.set_setting(conn, "card_reader_experimental_ack", "1" if ack else "0")
+        db.set_setting(conn, "card_reader_enabled",   "1" if wants_enabled else "0")
         db.set_setting(conn, "card_reader_type",      request.form.get("reader_type", "stripe"))
         db.set_setting(conn, "card_reader_reader_id", request.form.get("reader_id", "").strip())
         db.set_setting(conn, "card_reader_square_env",
@@ -1279,6 +1331,7 @@ def admin_card_reader():
         "api_key_saved": bool(raw_key),
         "reader_id":    db.get_setting(conn, "card_reader_reader_id", ""),
         "square_env":   db.get_setting(conn, "card_reader_square_env", "production"),
+        "ack":          db.get_setting(conn, "card_reader_experimental_ack", "0"),
     }
     conn.close()
     return render_template("card_reader.html", settings=settings)
@@ -1299,6 +1352,7 @@ def _get_stripe():
 
 @app.route("/api/stripe/create-payment-intent", methods=["POST"])
 @login_required
+@card_reader_gate
 @csrf.exempt
 def stripe_create_payment_intent():
     """Create a PaymentIntent and send it to the Stripe Terminal reader."""
@@ -1324,12 +1378,26 @@ def stripe_create_payment_intent():
             payment_method_types=["card_present"],
             capture_method="automatic",
         )
-        reader_obj = s.terminal.Reader.retrieve(reader_id)
-        reader_obj.process_payment_intent(payment_intent=intent.id)
+        try:
+            reader_obj = s.terminal.Reader.retrieve(reader_id)
+            reader_obj.process_payment_intent(payment_intent=intent.id)
+        except Exception:
+            try: s.PaymentIntent.cancel(intent.id)    # don't leave an orphan intent behind
+            except Exception: pass
+            raise
+        conn = db.get_db()
+        conn.execute(
+            "INSERT OR IGNORE INTO card_charges (checkout_id, provider, amount_cents, status, created_at, created_by) "
+            "VALUES (?, 'stripe', ?, 'PENDING', ?, ?)",
+            (intent.id, amount_cents, db.now_iso(), session.get("username")),
+        )
+        conn.commit()
+        conn.close()
         return jsonify({
             "payment_intent_id": intent.id,
             "client_secret":     intent.client_secret,
             "reader_status":     "processing",
+            "test_mode":         str(getattr(s, "api_key", "") or "").startswith("sk_test_"),
         })
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 400
@@ -1338,6 +1406,7 @@ def stripe_create_payment_intent():
 
 @app.route("/api/stripe/simulate-present", methods=["POST"])
 @login_required
+@card_reader_gate
 @csrf.exempt
 def stripe_simulate_present():
     """
@@ -1368,8 +1437,46 @@ def stripe_simulate_present():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+@app.route("/api/stripe/payment-status/<pi_id>", methods=["GET"])
+@login_required
+@card_reader_gate
+def stripe_payment_status(pi_id):
+    """Poll a PaymentIntent. status: PENDING | IN_PROGRESS | COMPLETED | CANCELED"""
+    try:
+        co = _fetch_stripe_charge(pi_id)
+        _record_charge_status(pi_id, co)
+        return jsonify({"status": co["status"], "payment_ids": co["payment_ids"],
+                        "last_error": co.get("last_error")})
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route("/api/stripe/cancel-payment/<pi_id>", methods=["POST"])
+@login_required
+@card_reader_gate
+def stripe_cancel_payment(pi_id):
+    try:
+        s = _get_stripe()
+        conn = db.get_db()
+        reader_id = db.get_setting(conn, "card_reader_reader_id", "")
+        conn.close()
+        try:
+            if reader_id:
+                s.terminal.Reader.cancel_action(reader_id)
+        except Exception:
+            pass
+        try:
+            s.PaymentIntent.cancel(pi_id)     # fails harmlessly if it already succeeded
+        except Exception:
+            pass
+        co = _fetch_stripe_charge(pi_id)
+        _record_charge_status(pi_id, co)
+        return jsonify({"status": co["status"]})
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 400
+
 @app.route("/api/stripe/reader-status", methods=["GET"])
 @login_required
+@card_reader_gate
 def stripe_reader_status():
     """Check whether the configured reader is reachable and online."""
     if not STRIPE_AVAILABLE:
@@ -1432,8 +1539,63 @@ def _square_request(method, path, body=None):
     except urllib.error.URLError as e:
         raise RuntimeError("Could not reach Square: %s" % e.reason)
 
+def _record_charge_status(checkout_id, co):
+    """Keep the local card_charges row in step with what Square reports."""
+    if not co or not co.get("status"):
+        return
+    conn = db.get_db()
+    conn.execute(
+        "UPDATE card_charges SET status = ?, payment_ids = ? WHERE checkout_id = ?",
+        (co["status"], ",".join(co.get("payment_ids") or []), checkout_id),
+    )
+    conn.commit()
+    conn.close()
+
+def _fetch_stripe_charge(pi_id):
+    """Normalise a Stripe PaymentIntent to the same shape as a Square checkout."""
+    s = _get_stripe()
+    try:
+        pi = s.PaymentIntent.retrieve(pi_id)
+    except Exception as e:
+        raise RuntimeError("Stripe error: %s" % e)
+    status = {"succeeded": "COMPLETED", "canceled": "CANCELED", "processing": "IN_PROGRESS"}.get(pi.status, "PENDING")
+    err = getattr(pi, "last_payment_error", None)
+    return {"status": status, "payment_ids": [pi.id], "cancel_reason": None,
+            "last_error": (getattr(err, "message", None) if err else None)}
+
+def _fetch_charge(provider, charge_id):
+    """Ask the payment provider what really happened. Raises RuntimeError if unreachable."""
+    if provider == "stripe":
+        return _fetch_stripe_charge(charge_id)
+    return _square_request("GET", "/v2/terminals/checkouts/" + urllib.request.quote(charge_id, safe="")).get("checkout", {})
+
+def _verify_card_checkout(conn, checkout_id, total):
+    """Server-side proof that a card payment really happened before an order is saved.
+    Returns (payment_ref, warning, error). Never trust the browser's word for it."""
+    row = conn.execute("SELECT * FROM card_charges WHERE checkout_id = ?", (checkout_id,)).fetchone()
+    if not row:
+        return None, "", "Unknown card payment — it was not created by this POS."
+    if row["order_id"]:
+        return None, "", "That card payment is already attached to order #%s." % row["order_id"]
+    status, pids = row["status"], row["payment_ids"]
+    try:
+        co = _fetch_charge(row["provider"], checkout_id)
+        if co.get("status"):
+            status, pids = co["status"], ",".join(co.get("payment_ids") or [])
+            conn.execute("UPDATE card_charges SET status = ?, payment_ids = ? WHERE checkout_id = ?",
+                         (status, pids, checkout_id))
+    except RuntimeError:
+        pass   # provider unreachable right now — fall back to the last status we polled
+    if status != "COMPLETED":
+        return None, "", "Card payment is not completed (status: %s)." % status
+    warn = ""
+    if abs(row["amount_cents"] - int(round(total * 100))) > 1:
+        warn = "CARD AMOUNT MISMATCH: charged $%.2f, order total $%.2f" % (row["amount_cents"] / 100.0, total)
+    return pids, warn, None
+
 @app.route("/api/square/create-checkout", methods=["POST"])
 @login_required
+@card_reader_gate
 def square_create_checkout():
     """Send a Terminal Checkout to the configured Square Terminal."""
     data = request.get_json(force=True)
@@ -1458,17 +1620,29 @@ def square_create_checkout():
             },
         })
         co = res.get("checkout", {})
+        if co.get("id"):
+            conn = db.get_db()
+            conn.execute(
+                "INSERT OR IGNORE INTO card_charges (checkout_id, provider, amount_cents, status, created_at, created_by) "
+                "VALUES (?, 'square', ?, ?, ?, ?)",
+                (co["id"], int(round(amount * 100)), co.get("status") or "PENDING",
+                 db.now_iso(), session.get("username")),
+            )
+            conn.commit()
+            conn.close()
         return jsonify({"checkout_id": co.get("id"), "status": co.get("status")})
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 400
 
 @app.route("/api/square/checkout-status/<checkout_id>", methods=["GET"])
 @login_required
+@card_reader_gate
 def square_checkout_status(checkout_id):
     """Poll a checkout. status: PENDING | IN_PROGRESS | CANCEL_REQUESTED | CANCELED | COMPLETED"""
     try:
         res = _square_request("GET", "/v2/terminals/checkouts/" + urllib.request.quote(checkout_id, safe=""))
         co = res.get("checkout", {})
+        _record_charge_status(checkout_id, co)
         return jsonify({
             "status":        co.get("status"),
             "cancel_reason": co.get("cancel_reason"),
@@ -1479,15 +1653,18 @@ def square_checkout_status(checkout_id):
 
 @app.route("/api/square/cancel-checkout/<checkout_id>", methods=["POST"])
 @login_required
+@card_reader_gate
 def square_cancel_checkout(checkout_id):
     try:
         res = _square_request("POST", "/v2/terminals/checkouts/" + urllib.request.quote(checkout_id, safe="") + "/cancel")
+        _record_charge_status(checkout_id, res.get("checkout", {}))
         return jsonify({"status": res.get("checkout", {}).get("status")})
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 400
 
 @app.route("/api/square/reader-status", methods=["GET"])
 @login_required
+@card_reader_gate
 def square_reader_status():
     """Validates the token (lists locations). Square has no cheap per-device ping,
     so 'online' here means: credentials work and a Device ID is saved."""
@@ -1503,6 +1680,35 @@ def square_reader_status():
                         "label": locs[0].get("name", "") if locs else ""})
     except RuntimeError as e:
         return jsonify({"available": False, "error": str(e)})
+
+# ---- Card charges (recovery: card charged but no order saved) ----
+
+@app.route("/admin/card-charges")
+@admin_required
+def admin_card_charges():
+    conn = db.get_db()
+    rows = conn.execute(
+        "SELECT * FROM card_charges ORDER BY created_at DESC LIMIT 200"
+    ).fetchall()
+    conn.close()
+    unmatched = [r for r in rows if r["status"] == "COMPLETED" and not r["order_id"]]
+    unknown   = [r for r in rows if r["status"] in ("PENDING", "IN_PROGRESS", "CANCEL_REQUESTED") and not r["order_id"]]
+    return render_template("card_charges.html", rows=rows, unmatched=unmatched, unknown=unknown)
+
+@app.route("/admin/card-charges/refresh/<checkout_id>", methods=["POST"])
+@admin_required
+def admin_card_charge_refresh(checkout_id):
+    """Ask Square what really happened to a checkout we never saw finish."""
+    conn = db.get_db()
+    row = conn.execute("SELECT provider FROM card_charges WHERE checkout_id = ?", (checkout_id,)).fetchone()
+    conn.close()
+    try:
+        co = _fetch_charge(row["provider"] if row else "square", checkout_id)
+        _record_charge_status(checkout_id, co)
+        flash("%s reports: %s" % ((row["provider"] if row else "square").title(), co.get("status", "unknown")), "success")
+    except RuntimeError as e:
+        flash(str(e), "error")
+    return redirect(url_for("admin_card_charges"))
 
 # ---- Saved card names (names on file) ----
 

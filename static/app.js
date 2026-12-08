@@ -802,14 +802,23 @@
         settled = true;
         clearTimeout(timer);
         modal.style.display = "none";
-        if (ok) resolve(); else reject(err || "Card reader cancelled.");
+        if (ok) resolve(checkoutId); else reject(err || "Card reader cancelled.");
       }
 
-      cancelBtn.onclick = () => {
-        if (checkoutId) {
-          fetch("/api/square/cancel-checkout/" + encodeURIComponent(checkoutId),
-                { method: "POST", headers: hdrs }).catch(() => {});
-        }
+      // Cancel can race with a payment that just went through, so re-check before giving up
+      cancelBtn.onclick = async () => {
+        if (!checkoutId) { done(false, "Cancelled."); return; }
+        try {
+          await fetch("/api/square/cancel-checkout/" + encodeURIComponent(checkoutId),
+                      { method: "POST", headers: hdrs });
+          const r = await fetch("/api/square/checkout-status/" + encodeURIComponent(checkoutId));
+          const d = await r.json();
+          if (d.status === "COMPLETED") {
+            statusEl.textContent = "✅ Payment had already gone through!";
+            setTimeout(() => done(true), 800);
+            return;
+          }
+        } catch (e) {}
         done(false, "Cancelled.");
       };
 
@@ -861,8 +870,8 @@
     });
   }
 
-  async function runCardReaderCharge(amount) {
-    if (window.__CARD_READER_TYPE__ === "square") return runSquareCharge(amount);
+  // Stripe Terminal: create PaymentIntent on the reader, poll until it succeeds / is cancelled.
+  async function runStripeCharge(amount) {
     return new Promise((resolve, reject) => {
       const modal    = document.getElementById("cardReaderModal");
       const statusEl = document.getElementById("cardReaderStatus");
@@ -871,71 +880,99 @@
       const cancelBtn= document.getElementById("cardReaderCancel");
       const simOk    = document.getElementById("crSimSuccess");
       const simFail  = document.getElementById("crSimDecline");
+      const hdrs = { "Content-Type": "application/json", "X-CSRFToken": getCSRFToken() };
 
       statusEl.textContent = "Sending $" + amount.toFixed(2) + " to reader…";
       spinner.textContent  = "⏳";
       testBtns.style.display = "none";
       modal.style.display  = "flex";
 
-      let settled = false;
+      let settled = false, piId = null, timer = null, failures = 0;
+      const deadline = Date.now() + 5 * 60 * 1000;
+
       function done(ok, err) {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         modal.style.display = "none";
-        if (ok) resolve(); else reject(err || "Card reader cancelled.");
+        if (ok) resolve(piId); else reject(err || "Card reader cancelled.");
       }
 
-      cancelBtn.onclick = () => done(false, "Cancelled.");
+      // Cancel can race with a payment that just went through, so re-check before giving up
+      cancelBtn.onclick = async () => {
+        if (!piId) { done(false, "Cancelled."); return; }
+        try {
+          const r = await fetch("/api/stripe/cancel-payment/" + encodeURIComponent(piId), { method: "POST", headers: hdrs });
+          const d = await r.json();
+          if (d.status === "COMPLETED") {
+            statusEl.textContent = "✅ Payment had already gone through!";
+            setTimeout(() => done(true), 800);
+            return;
+          }
+        } catch (e) {}
+        done(false, "Cancelled.");
+      };
 
-      fetch("/api/stripe/create-payment-intent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRFToken": getCSRFToken() },
-        body: JSON.stringify({ amount }),
-      })
-      .then(r => r.json())
-      .then(data => {
-        if (data.error) { done(false, data.error); return; }
-
-        statusEl.textContent = "Waiting for card tap…";
-        spinner.textContent  = "💳";
-
-        // Show simulate buttons only for the simulated reader (test mode)
-        const isSimulated = window.__CARD_READER_TYPE__ === "stripe";
-        if (isSimulated) {
-          testBtns.style.display = "block";
-          simOk.onclick = () => {
-            fetch("/api/stripe/simulate-present", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-CSRFToken": getCSRFToken() },
-              body: JSON.stringify({}),
-            })
-            .then(r => r.json())
-            .then(d => {
-              if (d.error) { done(false, d.error); return; }
+      function poll() {
+        if (settled) return;
+        if (Date.now() > deadline) { done(false, "Timed out waiting for the reader."); return; }
+        fetch("/api/stripe/payment-status/" + encodeURIComponent(piId))
+          .then(r => r.json())
+          .then(d => {
+            if (settled) return;
+            if (d.error) {
+              if (++failures >= 4) { done(false, "Could not read payment status: " + d.error); return; }
+              timer = setTimeout(poll, 3000); return;
+            }
+            failures = 0;
+            console.log("[stripe] payment", piId, "status:", d.status, d.last_error || "");
+            if (d.status === "COMPLETED") {
               statusEl.textContent = "✅ Payment approved!";
               spinner.textContent  = "✅";
               setTimeout(() => done(true), 800);
-            })
-            .catch(() => done(false, "Network error during simulate."));
-          };
-          simFail.onclick = () => {
-            fetch("/api/stripe/simulate-present", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-CSRFToken": getCSRFToken() },
-              body: JSON.stringify({ card_number: "4000000000000002" }),
-            })
-            .then(r => r.json())
-            .then(() => {
-              statusEl.textContent = "❌ Card declined.";
-              spinner.textContent  = "❌";
-              setTimeout(() => done(false, "Card declined."), 1000);
-            })
-            .catch(() => done(false, "Network error during simulate."));
-          };
-        }
-      })
-      .catch(err => done(false, "Network error: " + err));
+            } else if (d.status === "CANCELED") {
+              done(false, "Payment cancelled.");
+            } else {
+              statusEl.textContent = d.last_error
+                ? "❌ " + d.last_error + " — try another card"
+                : "Waiting for card tap… (Stripe status: " + d.status + ")";
+              timer = setTimeout(poll, 2000);
+            }
+          })
+          .catch(() => {
+            if (++failures >= 4) { done(false, "Lost connection while checking payment status."); return; }
+            timer = setTimeout(poll, 3000);
+          });
+      }
+
+      function simulate(body) {
+        return fetch("/api/stripe/simulate-present", { method: "POST", headers: hdrs, body: JSON.stringify(body) })
+          .then(r => r.json())
+          .then(d => { if (d.error) statusEl.textContent = "Simulator: " + d.error; });
+      }
+
+      fetch("/api/stripe/create-payment-intent", { method: "POST", headers: hdrs, body: JSON.stringify({ amount }) })
+        .then(r => r.json())
+        .then(data => {
+          if (data.error) { done(false, data.error); return; }
+          piId = data.payment_intent_id;
+          statusEl.textContent = "Waiting for card tap…";
+          spinner.textContent  = "💳";
+          // Simulate buttons only in Stripe test mode (sk_test_ key); polling picks up the result
+          if (data.test_mode) {
+            testBtns.style.display = "block";
+            simOk.onclick   = () => simulate({}).catch(() => {});
+            simFail.onclick = () => simulate({ card_number: "4000000000000002" }).catch(() => {});
+          }
+          timer = setTimeout(poll, 1500);
+        })
+        .catch(err => done(false, "Network error: " + err));
     });
+  }
+
+  async function runCardReaderCharge(amount) {
+    if (window.__CARD_READER_TYPE__ === "square") return runSquareCharge(amount);
+    return runStripeCharge(amount);
   }
 
   document.getElementById("chargeBtn").addEventListener("click", async () => {
@@ -944,15 +981,23 @@
 
     const btn = document.getElementById("chargeBtn");
     const usingReader = !splitMode && paymentMethod === "card" && window.__CARD_READER_LIVE__;
+    let cardCheckoutId = null;
+    const chargedNote = () => cardCheckoutId
+      ? "\n\nIMPORTANT: the customer's card WAS charged (payment " + cardCheckoutId +
+        "). Do NOT charge again — ask a manager to check Admin → Card Charges."
+      : "";
 
     // --- Card Reader path ---
     if (usingReader) {
       const subtotal = t.items.reduce((s, i) => s + i.line_total, 0);
       const disc  = t.discountAmount || 0;
-      const total = Math.max(0, subtotal - disc + tipAmount);
+      // // MUST match the server: tax is applied after discount, rounded to cents //
+      const taxable = Math.max(0, subtotal - disc);
+      const tax     = Math.round(taxable * ((window.__TAX_RATE__ || 0) / 100) * 100) / 100;
+      const total   = Math.max(0, taxable + tax + tipAmount);
       btn.disabled = true; btn.textContent = "Processing…";
       try {
-        await runCardReaderCharge(total);
+        cardCheckoutId = await runCardReaderCharge(total) || null;
       } catch (err) {
         alert(err || "Card reader charge failed.");
         btn.disabled = false; btn.textContent = "Charge & Print Ticket";
@@ -972,6 +1017,7 @@
         note:     t.note || "",
         splits:   splitMode ? splits : [],
       };
+      if (cardCheckoutId) payload.card_checkout_id = cardCheckoutId;
 
       let orderId;
 
@@ -983,7 +1029,7 @@
         });
         const data = await res.json();
         if (!res.ok) {
-          alert(data.error || "Something went wrong.");
+          alert((data.error || "Something went wrong.") + chargedNote());
           btn.disabled = false; btn.textContent = "Charge & Print Ticket"; return;
         }
         orderId = data.order_id;
@@ -998,7 +1044,7 @@
         });
         const data = await res.json();
         if (!res.ok) {
-          alert(data.error || "Something went wrong.");
+          alert((data.error || "Something went wrong.") + chargedNote());
           btn.disabled = false; btn.textContent = "Charge & Print Ticket"; return;
         }
         orderId = data.order_id;
@@ -1016,7 +1062,7 @@
 
       window.location.href = "/history/" + orderId;
     } catch (err) {
-      alert("Network error — order was not saved.");
+      alert("Network error — order may not have been saved." + chargedNote());
       btn.disabled    = false;
       btn.textContent = "Charge & Print Ticket";
     }

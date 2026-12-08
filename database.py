@@ -196,6 +196,7 @@ def init_db():
         ("void_reason", "ALTER TABLE orders ADD COLUMN void_reason TEXT"),
         ("discount",    "ALTER TABLE orders ADD COLUMN discount REAL NOT NULL DEFAULT 0"),
         ("tax",         "ALTER TABLE orders ADD COLUMN tax REAL NOT NULL DEFAULT 0"),
+        ("payment_ref",  "ALTER TABLE orders ADD COLUMN payment_ref TEXT"),
     ]:
         if col not in _order_cols:
             c.execute(ddl)
@@ -205,6 +206,23 @@ def init_db():
         c.execute("ALTER TABLE tickets ADD COLUMN note TEXT")
     if "color" not in ticket_cols:
         c.execute("ALTER TABLE tickets ADD COLUMN color TEXT")
+
+    # // CARD CHARGES: one row per terminal payment (square checkout / stripe payment intent),
+    # so a charge with no order can be traced //
+    c.execute(
+        """
+        CREATE TABLE IF NOT EXISTS card_charges (
+            checkout_id  TEXT PRIMARY KEY,
+            provider     TEXT NOT NULL DEFAULT 'square',
+            amount_cents INTEGER NOT NULL,
+            status       TEXT NOT NULL DEFAULT 'PENDING',
+            payment_ids  TEXT NOT NULL DEFAULT '',
+            created_at   TEXT NOT NULL,
+            created_by   TEXT,
+            order_id     INTEGER
+        )
+        """
+    )
 
     # Migration: the stock-request feature was removed; drop its leftover table
     # (its index goes with it). No-op on fresh databases.
