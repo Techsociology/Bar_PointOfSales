@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import secrets
+import base64
 import uuid
 import urllib.request
 import urllib.error
@@ -106,6 +107,101 @@ def card_reader_active(conn):
     """Card reader is usable only if enabled AND the admin acknowledged it is experimental."""
     return (db.get_setting(conn, "card_reader_enabled", "0") == "1"
             and db.get_setting(conn, "card_reader_experimental_ack", "0") == "1")
+
+# ---- API key protection at rest ----
+# Stored value formats in settings.card_reader_api_key:
+#   "dpapi:<b64>"   Windows: encrypted to the logged-in Windows account (DPAPI)
+#   "fernet:<tok>"  other systems: key file outside instance/ (needs `pip install cryptography`)
+#   anything else   legacy plain text (migrated on first read when encryption is available)
+# An environment variable (see card_secret) is still the stronger option.
+_SECRET_KEYFILE = os.path.join(os.path.expanduser("~"), ".barpos", "card_secret.key")
+_SECRET_PREFIXES = ("dpapi:", "fernet:")
+
+def _dpapi(data, protect):
+    """Windows DPAPI via ctypes. NOTE: only runs on Windows."""
+    import ctypes
+    from ctypes import wintypes
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in  = BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = BLOB()
+    fn = ctypes.windll.crypt32.CryptProtectData if protect else ctypes.windll.crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+        raise OSError("DPAPI call failed (error %d)" % ctypes.GetLastError())
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
+
+def _fernet():
+    from cryptography.fernet import Fernet
+    os.makedirs(os.path.dirname(_SECRET_KEYFILE), exist_ok=True)
+    if not os.path.exists(_SECRET_KEYFILE):
+        fd = os.open(_SECRET_KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(Fernet.generate_key())
+    with open(_SECRET_KEYFILE, "rb") as f:
+        return Fernet(f.read().strip())
+
+def _encrypt_secret(plain):
+    """Encrypt for storage. Falls back to plain text if no encryption is available here."""
+    if not plain:
+        return plain
+    try:
+        if sys.platform == "win32":
+            return "dpapi:" + base64.b64encode(_dpapi(plain.encode("utf-8"), True)).decode("ascii")
+        return "fernet:" + _fernet().encrypt(plain.encode("utf-8")).decode("ascii")
+    except Exception:
+        return plain
+
+def _decrypt_secret(stored):
+    """Inverse of _encrypt_secret. Raises RuntimeError if it cannot be decrypted on this machine."""
+    try:
+        if stored.startswith("dpapi:"):
+            return _dpapi(base64.b64decode(stored[6:]), False).decode("utf-8")
+        if stored.startswith("fernet:"):
+            return _fernet().decrypt(stored[7:].encode("ascii")).decode("utf-8")
+    except Exception as e:
+        raise RuntimeError("Saved API key cannot be decrypted on this PC/account — re-enter it in Admin → Card Reader.")
+    return stored
+
+def card_key_protection(conn):
+    """For the settings page: none | encrypted | plain | unreadable"""
+    raw = db.get_setting(conn, "card_reader_api_key", "")
+    if not raw:
+        return "none"
+    if raw.startswith(_SECRET_PREFIXES):
+        try:
+            _decrypt_secret(raw)
+            return "encrypted"
+        except RuntimeError:
+            return "unreadable"
+    return "plain"
+
+_CARD_SECRET_ENV = {"stripe": "STRIPE_SECRET_KEY", "square": "SQUARE_ACCESS_TOKEN"}
+
+def card_secret(conn, provider=None):
+    """Returns (secret, env_var_name). An environment variable wins over the database,
+    so the secret never has to be written to instance/bar_pos.db (which gets backed up)."""
+    provider = provider or db.get_setting(conn, "card_reader_type", "stripe")
+    name = _CARD_SECRET_ENV.get(provider, "STRIPE_SECRET_KEY")
+    val  = os.environ.get(name, "").strip()
+    if val:
+        return val, name
+    raw = db.get_setting(conn, "card_reader_api_key", "")
+    if not raw:
+        return "", None
+    try:
+        plain = _decrypt_secret(raw)
+    except RuntimeError:
+        return "", None          # undecryptable counts as "no key saved"
+    if not raw.startswith(_SECRET_PREFIXES):          # migrate legacy plain text
+        enc = _encrypt_secret(plain)
+        if enc != plain:
+            db.set_setting(conn, "card_reader_api_key", enc)
+            conn.commit()
+    return plain, None
 
 def card_reader_gate(view):
     """Server-side kill switch: payment routes refuse to run unless the flag is on."""
@@ -300,7 +396,7 @@ def pos():
 
     cr_enabled       = db.get_setting(conn, "card_reader_enabled", "0") == "1"
     cr_type          = db.get_setting(conn, "card_reader_type", "stripe")
-    cr_key           = db.get_setting(conn, "card_reader_api_key", "")
+    cr_key, _        = card_secret(conn)
     card_reader_live = card_reader_active(conn) and bool(cr_key)
     pos_tax_rate     = float(db.get_setting(conn, "tax_rate", "0") or "0")
     conn.close()
@@ -1314,21 +1410,30 @@ def admin_card_reader():
         # or explicitly cleared it
         submitted_key = request.form.get("api_key", "").strip()
         clear_key     = request.form.get("clear_api_key") == "1"
-        if clear_key:
+        _, env_name   = card_secret(conn, request.form.get("reader_type", "stripe"))
+        if env_name:
+            # Secret comes from the environment: ignore the typed value and wipe any copy on disk
             db.set_setting(conn, "card_reader_api_key", "")
-        elif submitted_key and submitted_key != _API_KEY_PLACEHOLDER:
-            db.set_setting(conn, "card_reader_api_key", submitted_key)
-        flash("Card reader settings saved.", "success")
+            flash("Card reader settings saved. Using the key from the %s environment variable; "
+                  "no key is stored in the database." % env_name, "success")
+        else:
+            if clear_key:
+                db.set_setting(conn, "card_reader_api_key", "")
+            elif submitted_key and submitted_key != _API_KEY_PLACEHOLDER:
+                db.set_setting(conn, "card_reader_api_key", _encrypt_secret(submitted_key))
+            flash("Card reader settings saved.", "success")
         conn.close()
         return redirect(url_for("admin_card_reader"))
 
-    raw_key  = db.get_setting(conn, "card_reader_api_key", "")
+    raw_key, key_env = card_secret(conn)
     settings = {
+        "key_env":      key_env,
+        "key_protection": card_key_protection(conn),
         "enabled":      db.get_setting(conn, "card_reader_enabled", "0"),
         "type":         db.get_setting(conn, "card_reader_type", "stripe"),
         # Never send the real key to the browser — send a placeholder if one is saved
-        "api_key":      _API_KEY_PLACEHOLDER if raw_key else "",
-        "api_key_saved": bool(raw_key),
+        "api_key":      _API_KEY_PLACEHOLDER if (raw_key and not key_env) else "",
+        "api_key_saved": bool(raw_key) and not key_env,
         "reader_id":    db.get_setting(conn, "card_reader_reader_id", ""),
         "square_env":   db.get_setting(conn, "card_reader_square_env", "production"),
         "ack":          db.get_setting(conn, "card_reader_experimental_ack", "0"),
@@ -1343,10 +1448,10 @@ def _get_stripe():
     if not STRIPE_AVAILABLE:
         raise RuntimeError("stripe package not installed — run: pip install stripe")
     conn = db.get_db()
-    key  = db.get_setting(conn, "card_reader_api_key", "")
+    key, _ = card_secret(conn, "stripe")
     conn.close()
     if not key:
-        raise RuntimeError("No Stripe API key saved — go to Admin → Card Reader.")
+        raise RuntimeError("No Stripe API key — set STRIPE_SECRET_KEY or save one in Admin → Card Reader.")
     stripe_lib.api_key = key
     return stripe_lib
 
@@ -1397,7 +1502,7 @@ def stripe_create_payment_intent():
             "payment_intent_id": intent.id,
             "client_secret":     intent.client_secret,
             "reader_status":     "processing",
-            "test_mode":         str(getattr(s, "api_key", "") or "").startswith("sk_test_"),
+            "test_mode":         str(getattr(s, "api_key", "") or "").startswith(("sk_test_", "rk_test_")),
         })
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 400
@@ -1509,11 +1614,11 @@ def _square_request(method, path, body=None):
     """Call the Square REST API with the saved token. Returns parsed JSON.
     Raises RuntimeError with a human-readable message on any failure."""
     conn  = db.get_db()
-    token = db.get_setting(conn, "card_reader_api_key", "")
+    token, _ = card_secret(conn, "square")
     env   = db.get_setting(conn, "card_reader_square_env", "production")
     conn.close()
     if not token:
-        raise RuntimeError("No Square access token saved — go to Admin → Card Reader.")
+        raise RuntimeError("No Square access token — set SQUARE_ACCESS_TOKEN or save one in Admin → Card Reader.")
     base = ("https://connect.squareupsandbox.com" if env == "sandbox"
             else "https://connect.squareup.com")
     req = urllib.request.Request(

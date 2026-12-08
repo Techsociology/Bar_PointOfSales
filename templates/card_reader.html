@@ -50,6 +50,27 @@
       </select>
     </label>
 
+    {% if settings.key_env %}
+    <p style="font-size:12px;color:var(--text-dim);margin:0;">
+      🔒 Using the key from the <code>{{ settings.key_env }}</code> environment variable.
+      Nothing is stored in the database, and the key field below is ignored.
+    </p>
+    {% elif settings.key_protection == 'encrypted' %}
+    <p style="font-size:12px;color:var(--text-dim);margin:0;">
+      🔒 The saved key is stored encrypted. On a shared PC an environment variable
+      (<code>STRIPE_SECRET_KEY</code> / <code>SQUARE_ACCESS_TOKEN</code>) is still safer.
+    </p>
+    {% elif settings.key_protection == 'plain' %}
+    <p style="font-size:12px;color:#e3a08d;margin:0;">
+      ⚠ The saved key is stored in plain text: encryption isn't available on this system
+      (try <code>pip install cryptography</code>), or use an environment variable.
+    </p>
+    {% elif settings.key_protection == 'unreadable' %}
+    <p style="font-size:12px;color:#e3a08d;margin:0;">
+      ⚠ A saved key exists but cannot be decrypted on this PC or Windows account. Re-enter it below.
+    </p>
+    {% endif %}
+
     <!-- Stripe fields -->
     <div id="stripeFields" style="display:none;">
       <label>Secret API key

@@ -270,7 +270,8 @@ Stripe Terminal reader.
 
 1. Create a free account at [stripe.com](https://stripe.com)
 2. Go to **Developers → API keys** → copy your secret key (`sk_test_...` for
-   testing, `sk_live_...` for real payments)
+   testing, `sk_live_...` for real payments). Prefer a **restricted key** (`rk_...`)
+   limited to PaymentIntents and Terminal over the full secret key.
 3. In the POS: **Admin → Settings → Card Reader (Beta)** → select Stripe Terminal → paste
    the key and your Reader ID (`tmr_...`) → Save
 4. The Card button on the register shows 💳 when a reader is active — tap
@@ -293,7 +294,9 @@ customer pays, then saves the order as a card sale.
 
 > **Testing without hardware:** choose *Sandbox* and use Square's test device IDs
 > shown on the settings page (one approves, one declines).
-> The access token is stored in `instance/bar_pos.db` — never commit it.
+> Keep the token out of the database: set the `SQUARE_ACCESS_TOKEN` environment variable
+> (see *Keeping API keys out of the database* below). Otherwise it is stored in plain text
+> in `instance/bar_pos.db` — never commit it.
 
 ---
 
@@ -306,7 +309,29 @@ All data is stored in `instance/bar_pos.db` (SQLite).
 - **Reset:** delete the file — a fresh database is created on next startup
 
 > `instance/` is excluded from git by `.gitignore`.
-> It contains your database and your saved Stripe API key — never commit it.
+> It contains your database and, unless you use environment variables (below), your saved
+> card reader API key in **plain text** — never commit it, and treat backups of it as secrets.
+
+### Keeping API keys out of the database
+
+If you paste the key into the settings page it is **encrypted before it is stored**:
+on Windows with DPAPI (tied to the Windows account that runs the app, so a copied
+database cannot be read on another PC or account), on Linux/macOS with a key file in
+`~/.barpos/` (needs `pip install cryptography`; without it the key stays in plain text and
+the settings page warns you). Existing plain-text keys are encrypted automatically the
+first time they are read. An environment variable is still the stronger option:
+
+Set an environment variable before starting the app and it is used instead of the
+database. When one is set, saving the Card Reader settings also erases any key already
+stored in `bar_pos.db`.
+
+| Provider | Variable |
+|----------|----------|
+| Stripe   | `STRIPE_SECRET_KEY` |
+| Square   | `SQUARE_ACCESS_TOKEN` |
+
+- Windows (then sign out and back in, or restart the app): `setx STRIPE_SECRET_KEY "sk_live_..."`
+- Linux/macOS: `export STRIPE_SECRET_KEY="sk_live_..."` in the shell or service file that starts the app
 
 ---
 
