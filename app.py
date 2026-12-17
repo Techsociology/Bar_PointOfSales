@@ -613,6 +613,7 @@ def api_create_order():
 
     card_checkout_id = (data.get("card_checkout_id") or "").strip()
     payment_ref = None
+    split_card_ids = []
     if card_checkout_id and not splits:
         payment_ref, card_warn, card_err = _verify_card_checkout(conn, card_checkout_id, total)
         if card_err:
@@ -622,6 +623,10 @@ def api_create_order():
             note = (note + " | " + card_warn).strip(" |") if note else card_warn
 
     if splits:
+        split_err = _split_error(splits)
+        if split_err:
+            conn.close()
+            return jsonify({"error": split_err}), 400
         # Validate split totals match order total (within a cent)
         split_sum = sum(float(s.get("amount", 0)) for s in splits)
         if abs(split_sum - total) > 0.02:
@@ -633,6 +638,13 @@ def api_create_order():
             f"${float(s['amount']):.2f} {s['method']}" for s in splits
         )
         note = (note + " | " + split_note).strip(" |") if note else split_note
+        # // card parts paid on the reader are verified one by one before the order is saved //
+        payment_ref, split_warns, card_err, split_card_ids = _verify_split_cards(conn, splits)
+        if card_err:
+            conn.close()
+            return jsonify({"error": card_err + " If the customer was charged, see Admin → Card Charges."}), 400
+        for w in split_warns:
+            note = (note + " | " + w).strip(" |")
     else:
         splits = []
 
@@ -644,6 +656,8 @@ def api_create_order():
     order_id = cur.lastrowid
     if card_checkout_id and payment_ref is not None:
         cur.execute("UPDATE card_charges SET order_id = ? WHERE checkout_id = ?", (order_id, card_checkout_id))
+    for cid in split_card_ids:
+        cur.execute("UPDATE card_charges SET order_id = ? WHERE checkout_id = ?", (order_id, cid))
 
     # Persist split amounts so compute_shift_cash can correctly attribute cash vs card
     for s in splits:
@@ -861,6 +875,7 @@ def api_ticket_checkout(ticket_id):
 
     card_checkout_id = (data.get("card_checkout_id") or "").strip()
     payment_ref = None
+    split_card_ids = []
     if card_checkout_id and not splits:
         payment_ref, card_warn, card_err = _verify_card_checkout(conn, card_checkout_id, total)
         if card_err:
@@ -870,6 +885,10 @@ def api_ticket_checkout(ticket_id):
             base_note = base_note + " | " + card_warn
 
     if splits:
+        split_err = _split_error(splits)
+        if split_err:
+            conn.close()
+            return jsonify({"error": split_err}), 400
         split_sum = sum(float(s.get("amount", 0)) for s in splits)
         if abs(split_sum - total) > 0.02:
             conn.close()
@@ -879,6 +898,13 @@ def api_ticket_checkout(ticket_id):
             f"${float(s['amount']):.2f} {s['method']}" for s in splits
         )
         base_note = base_note + " | " + split_note
+        # // card parts paid on the reader are verified one by one before the order is saved //
+        payment_ref, split_warns, card_err, split_card_ids = _verify_split_cards(conn, splits)
+        if card_err:
+            conn.close()
+            return jsonify({"error": card_err + " If the customer was charged, see Admin → Card Charges."}), 400
+        for w in split_warns:
+            base_note = base_note + " | " + w
 
     cur = conn.cursor()
     cur.execute(
@@ -889,6 +915,8 @@ def api_ticket_checkout(ticket_id):
     order_id = cur.lastrowid
     if card_checkout_id and payment_ref is not None:
         cur.execute("UPDATE card_charges SET order_id = ? WHERE checkout_id = ?", (order_id, card_checkout_id))
+    for cid in split_card_ids:
+        cur.execute("UPDATE card_charges SET order_id = ? WHERE checkout_id = ?", (order_id, cid))
 
     # Persist split amounts for accurate cash accounting
     for s in splits:
@@ -1843,6 +1871,50 @@ def _verify_card_checkout(conn, checkout_id, total):
     if abs(row["amount_cents"] - int(round(total * 100))) > 1:
         warn = "CARD AMOUNT MISMATCH: charged $%.2f, order total $%.2f" % (row["amount_cents"] / 100.0, total)
     return pids, warn, None
+
+def _split_error(splits):
+    """A split must be a list of parts with a real, non-negative amount. (A negative part could make the
+    other parts add up to the total while charging a card for more than the sale is worth.)"""
+    if not isinstance(splits, list):
+        return "Invalid split."
+    for sp in splits:
+        if not isinstance(sp, dict):
+            return "Invalid split."
+        try:
+            amount = float(sp.get("amount", 0))
+        except (TypeError, ValueError):
+            return "Invalid split amount."
+        if amount != amount or amount in (float("inf"), float("-inf")) or amount < 0:
+            return "Split amounts can't be negative."
+        if not str(sp.get("method") or "").strip():
+            return "Every split part needs a payment method."
+    return None
+
+def _verify_split_cards(conn, splits):
+    """Check every card part of a split order that was paid on the reader (each part carries its own
+    checkout_id). Returns (payment_ref, warnings, error, charge_ids)."""
+    refs, warns, ids = [], [], []
+    for sp in splits:
+        cid = (sp.get("checkout_id") or "").strip() if isinstance(sp, dict) else ""
+        if not cid:
+            continue
+        if sp.get("method") not in ("card", "card_reader"):
+            return None, [], "A card payment was attached to a part that is not a card part.", []
+        if cid in ids:
+            return None, [], "The same card payment was used for two parts.", []
+        try:
+            amount = float(sp.get("amount", 0))
+        except (TypeError, ValueError):
+            amount = 0.0
+        ref, warn, err = _verify_card_checkout(conn, cid, amount)   # each part is checked against ITS amount
+        if err:
+            return None, [], err, []
+        if ref:
+            refs.append(ref)
+        if warn:
+            warns.append(warn)
+        ids.append(cid)
+    return (",".join(refs) if ids else None), warns, None, ids
 
 @app.route("/api/square/create-checkout", methods=["POST"])
 @login_required

@@ -134,8 +134,7 @@
 
   function switchTab(idx) {
     activeIdx = idx;
-    splitMode = false;
-    splits    = [];
+    if (splitMode) dropSplit();
     renderTicketTabs();
     syncTicketPaymentUI();
     renderTicket();
@@ -369,12 +368,33 @@
     }
   });
 
+  // drop the split; if a card part was already charged on the reader, say so (never lose track of money) //
+  function dropSplit() {
+    const charged = splits.filter(sp => sp.checkout_id);
+    splitMode = false; splits = [];
+    renderSplitIndicator();
+    if (charged.length) {
+      alert("Heads up: " + charged.map(sp => money(sp.amount) + " (payment " + sp.checkout_id + ")").join(" and ") +
+            " was already charged to the customer's card, but the sale changed before it was saved." +
+            "\n\nDo NOT charge it again — ask a manager to check Admin → Card Charges and refund it if needed.");
+    }
+  }
+  function setReaderLabel(text) {
+    const el = document.getElementById("cardReaderLabel");
+    if (!el) return;
+    el.textContent = text || "";
+    el.style.display = text ? "block" : "none";
+  }
+
   // ---- Split payment modal ----
   document.getElementById("splitBtn").addEventListener("click", () => {
+    if (splits.some(sp => sp.checkout_id)) {
+      alert("A card part of this split was already charged, so the split can't be changed now.\n\nPress Charge to finish the sale. If it must change, ask a manager to check Admin → Card Charges first.");
+      return;
+    }
     const t = activeTicket();
     if (t.items.length === 0) { alert("Add items before splitting payment."); return; }
-    const total = getSubtotal() + tipAmount;
-    openSplitModal(total);
+    openSplitModal(orderTotal());
   });
 
   function redistributeEvenly() {
@@ -455,6 +475,7 @@
       result.push({ method, amount });
       sum += amount;
     });
+    if (result.some(x => x.amount < 0)) { alert("Split amounts can't be negative."); return; }
     if (Math.abs(sum - total) > 0.02) {
       alert(`Split amounts ($${sum.toFixed(2)}) don't match the total ($${total.toFixed(2)}). Adjust the amounts.`);
       return;
@@ -674,7 +695,7 @@
     }
     renderTicket();
     // Reset split if items changed
-    if (splitMode) { splitMode = false; splits = []; renderSplitIndicator(); }
+    if (splitMode) dropSplit();
   });
   modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.remove("show"); });
 
@@ -683,13 +704,21 @@
     return activeTicket().items.reduce((sum, i) => sum + i.line_total, 0);
   }
 
+  // what the customer actually pays: MUST match the server (discount first, then tax, then tip) //
+  function orderTotal() {
+    const t = activeTicket();
+    const taxable = Math.max(0, getSubtotal() - (t.discountAmount || 0));
+    const tax     = Math.round(taxable * ((window.__TAX_RATE__ || 0) / 100) * 100) / 100;
+    return Math.max(0, taxable + tax + tipAmount);
+  }
+
   function updateTip(amount) {
     tipAmount = Math.max(0, parseFloat(amount) || 0);
     activeTicket().tipAmount = tipAmount;
     if (tipDisplayEl) tipDisplayEl.textContent = money(tipAmount);
     const disc = activeTicket().discountAmount || 0;
     ticketTotalEl.textContent = money(Math.max(0, getSubtotal() - disc + tipAmount));
-    if (splitMode) { splitMode = false; splits = []; renderSplitIndicator(); }
+    if (splitMode) dropSplit();
   }
 
   if (tipCustomEl) {
@@ -764,7 +793,7 @@
         await fetch("/api/ticket/" + t.id + "/item/" + itemId + "/remove", { method: "POST", headers: { "X-CSRFToken": getCSRFToken() } });
       } catch (e) {}
     }
-    if (splitMode) { splitMode = false; splits = []; renderSplitIndicator(); }
+    if (splitMode) dropSplit();
     renderTicket();
   });
 
@@ -774,7 +803,7 @@
       btn.classList.add("active");
       paymentMethod = btn.dataset.pay;
       activeTicket().paymentMethod = paymentMethod;
-      if (splitMode) { splitMode = false; splits = []; renderSplitIndicator(); }
+      if (splitMode) dropSplit();
     });
   });
 
@@ -795,7 +824,7 @@
     }
     t.items  = [];
     tipAmount = 0; t.tipAmount = 0;
-    splitMode = false; splits = [];
+    if (splitMode) dropSplit();
     if (tipCustomEl) tipCustomEl.value = "";
     document.querySelectorAll(".tip-preset").forEach((b) => b.classList.remove("active"));
     renderTicket();
@@ -1005,19 +1034,38 @@
     const btn = document.getElementById("chargeBtn");
     const usingReader = !splitMode && paymentMethod === "card" && window.__CARD_READER_LIVE__;
     let cardCheckoutId = null;
-    const chargedNote = () => cardCheckoutId
-      ? "\n\nIMPORTANT: the customer's card WAS charged (payment " + cardCheckoutId +
-        "). Do NOT charge again — ask a manager to check Admin → Card Charges."
-      : "";
+    const chargedNote = () => {
+      const paid = [];
+      if (cardCheckoutId) paid.push("the card payment " + cardCheckoutId);
+      splits.filter(sp => sp.checkout_id).forEach(sp => paid.push(money(sp.amount) + " (payment " + sp.checkout_id + ")"));
+      return paid.length
+        ? "\n\nIMPORTANT: the customer's card WAS charged for " + paid.join(" and ") +
+          ". Do NOT charge that again — ask a manager to check Admin → Card Charges."
+        : "";
+    };
+
+    //  Split payment: every card part is charged on the reader, one after another 
+    // A part that already went through keeps its payment id, so pressing Charge again never charges it twice.
+    if (splitMode && window.__CARD_READER_LIVE__) {
+      const cardParts = splits.filter(sp => sp.method === "card" && sp.amount > 0);
+      btn.disabled = true; btn.textContent = "Processing…";
+      for (const sp of cardParts.filter(x => !x.checkout_id)) {
+        setReaderLabel("Card payment " + (cardParts.indexOf(sp) + 1) + " of " + cardParts.length + " — " + money(sp.amount));
+        try {
+          sp.checkout_id = (await runCardReaderCharge(sp.amount)) || null;
+        } catch (err) {
+          setReaderLabel("");
+          alert((err || "Card reader charge failed.") + chargedNote());
+          btn.disabled = false; btn.textContent = "Charge & Print Ticket";
+          return;
+        }
+      }
+      setReaderLabel("");
+    }
 
     // --- Card Reader path ---
     if (usingReader) {
-      const subtotal = t.items.reduce((s, i) => s + i.line_total, 0);
-      const disc  = t.discountAmount || 0;
-      // // MUST match the server: tax is applied after discount, rounded to cents //
-      const taxable = Math.max(0, subtotal - disc);
-      const tax     = Math.round(taxable * ((window.__TAX_RATE__ || 0) / 100) * 100) / 100;
-      const total   = Math.max(0, taxable + tax + tipAmount);
+      const total = orderTotal();
       btn.disabled = true; btn.textContent = "Processing…";
       try {
         cardCheckoutId = await runCardReaderCharge(total) || null;
@@ -1109,7 +1157,7 @@
     // Recompute total display
     const total = Math.max(0, subtotal - discountAmount + tipAmount);
     ticketTotalEl.textContent = money(total);
-    if (splitMode) { splitMode = false; splits = []; renderSplitIndicator(); }
+    if (splitMode) dropSplit();
   }
 
   function clearDiscount() {
@@ -1120,7 +1168,7 @@
     document.querySelectorAll(".comp-preset").forEach(b => b.classList.remove("active"));
     const subtotal = getSubtotal();
     ticketTotalEl.textContent = money(Math.max(0, subtotal + tipAmount));
-    if (splitMode) { splitMode = false; splits = []; renderSplitIndicator(); }
+    if (splitMode) dropSplit();
   }
 
   document.getElementById("compBtn").addEventListener("click", () => {
