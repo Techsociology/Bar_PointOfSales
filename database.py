@@ -224,6 +224,42 @@ def init_db():
         """
     )
 
+    # // HAPPY HOUR: a deal = a day/time window + a per-drink price table //
+    c.execute(
+        """
+        CREATE TABLE IF NOT EXISTS price_rules (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            name         TEXT NOT NULL,
+            days         TEXT NOT NULL,                 -- "0,1,2,3,4"  Monday = 0
+            start_time   TEXT NOT NULL,                 -- "17:00"
+            end_time     TEXT NOT NULL,                 -- "19:00" (earlier than start = ends next day)
+            scope_id     TEXT,                          -- categories listed in the editor: "3,5" (0 = no category)
+            grace_min    INTEGER NOT NULL DEFAULT 0,    -- last-call: keep the deal this many minutes after the end
+            paused_until TEXT,                          -- "End early": off until this local time ("2026-12-16 19:00")
+            active       INTEGER NOT NULL DEFAULT 1
+        )
+        """
+    )
+    c.execute(
+        """
+        CREATE TABLE IF NOT EXISTS price_rule_items (
+            rule_id    INTEGER NOT NULL,
+            product_id INTEGER NOT NULL,
+            price      REAL NOT NULL,
+            PRIMARY KEY (rule_id, product_id),
+            FOREIGN KEY (rule_id)    REFERENCES price_rules(id) ON DELETE CASCADE,
+            FOREIGN KEY (product_id) REFERENCES products(id)    ON DELETE CASCADE
+        )
+        """
+    )
+    for _tbl in ("ticket_items", "order_items"):
+        _cols = {row["name"] for row in conn.execute("PRAGMA table_info(%s)" % _tbl)}
+        if "list_price" not in _cols:
+            conn.execute("ALTER TABLE %s ADD COLUMN list_price REAL" % _tbl)
+        if "deal_name" not in _cols:
+            conn.execute("ALTER TABLE %s ADD COLUMN deal_name TEXT" % _tbl)
+    conn.commit()
+
     # Migration: the stock-request feature was removed; drop its leftover table
     # (its index goes with it). No-op on fresh databases.
     c.execute("DROP TABLE IF EXISTS admin_alerts")

@@ -554,7 +554,8 @@
       card.dataset.name  = p.name;           // for search filter
       card.innerHTML = `
         <span class="pname pc-name">${escapeHtml(p.name)}</span>
-        <span class="pprice">${money(p.price)}</span>
+        <span class="pprice">${p.deal ? `<s style="opacity:.55;font-weight:400;margin-right:4px;">${money(p.list_price)}</s>` : ""}${money(p.price)}</span>
+        ${p.deal ? `<span class="pmods" style="color:var(--amber);">🍻 ${escapeHtml(p.deal)}</span>` : ""}
         ${p.modifiers.length ? `<span class="pmods">${p.modifiers.length} option${p.modifiers.length > 1 ? "s" : ""}</span>` : ""}
       `;
       card.addEventListener("click", () => openModifierModal(p));
@@ -566,6 +567,25 @@
       searchEl.dispatchEvent(new Event("input"));
     }
   }
+
+  // Happy hour: pick up price changes while the register stays open (server clock decides)
+  async function refreshPrices() {
+    try {
+      const res = await fetch("/api/prices");
+      if (!res.ok) return;
+      const data = await res.json();
+      let changed = false;
+      products.forEach((p) => {
+        const n = data.prices[String(p.id)];
+        if (!n) return;
+        if (p.price !== n.price || (p.deal || null) !== (n.deal || null) || p.list_price !== n.list_price) {
+          p.price = n.price; p.list_price = n.list_price; p.deal = n.deal; changed = true;
+        }
+      });
+      if (changed) renderGrid();
+    } catch (e) {}
+  }
+  setInterval(refreshPrices, 60000);
 
   tabs.addEventListener("click", (e) => {
     const btn = e.target.closest(".cat-tab");
@@ -582,7 +602,7 @@
     modalSelectedMods = new Set();
     modalQty          = 1;
     document.getElementById("modProductName").textContent = product.name;
-    document.getElementById("modBasePrice").textContent   = "Base price " + money(product.price);
+    document.getElementById("modBasePrice").textContent   = "Base price " + money(product.price) + (product.deal ? "  (" + product.deal + ")" : "");
     document.getElementById("qtyValue").textContent       = "1";
 
     const list = document.getElementById("modList");
@@ -634,6 +654,8 @@
       quantity:     modalQty,
       modifiers:    chosenMods.map((m) => ({ id: m.id, name: m.name, price_delta: m.price_delta })),
       line_total:   lineTotal,
+      list_price:   modalProduct.list_price,
+      deal_name:    modalProduct.deal || null,
     };
     modal.classList.remove("show");
 
@@ -708,6 +730,7 @@
             <span>${money(item.line_total)}</span>
           </div>
           ${modLines}
+          ${item.deal_name ? `<div class="ti-mod" style="color:var(--amber);">🍻 ${escapeHtml(item.deal_name)}</div>` : ""}
           <div class="ti-remove" data-idx="${idx}" data-item-id="${item.id || ""}">remove</div>
         `;
         ticketItemsEl.appendChild(div);

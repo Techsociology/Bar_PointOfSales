@@ -101,6 +101,33 @@ Tax is calculated on the post-discount subtotal and is stored per-order. Existin
 
 ---
 
+## Scheduled pricing (happy hour)
+
+**Settings → Scheduled Pricing** sets automatic prices by day and time, for example
+*Draft beer $4.00, house red $5.00, Monday to Friday, 17:00–19:00*.
+
+- The page has a **week timeline** (00:00–24:00) on top and the deal below it. Click a bar to open a deal.
+  **Drag either end of a bar** to change its start or end time: the time shows while you drag
+  (snaps to 5 minutes) and is saved when you let go. Overnight deals are drawn as two pieces
+  (22:00–24:00 on the first day, 00:00–02:00 on the next); drag the left end of the first and the right end of the second.
+  tick the drink categories, then type the **happy price of each drink**. *Quick fill* sets every listed
+  drink to a percentage off or a dollar amount off, and you can still edit single prices afterwards.
+- A drink with an empty price, or a price at or above its regular price, gets no deal. New products are not
+  added to an existing deal automatically; open the deal and give them a price.
+- The name is optional (default "Happy Hour"). It shows on the register and the receipt.
+- "Until" must be later than "From" (the end is exclusive: 17:00–19:00 covers 17:00 up to 18:59).
+  For a deal that runs past midnight, tick **Ends the next day** and use an earlier "Until" (e.g. 22:00 → 02:00);
+  it belongs to the day it started on. Use 00:00–23:59 for a whole day.
+- **Last call:** optionally keep the deal for a few extra minutes after the end time.
+- **End early** (top right) stops the deal that is running now; it comes back at its next scheduled time.
+  *Resume now* undoes it. The switch next to a deal turns it off completely; it then shows grey on the timeline.
+- If several deals match a drink, the lowest price wins. A deal never raises a price.
+- The **server's clock and time zone** decide the price, so make sure the PC running the app has the right time.
+  The register refreshes prices every minute.
+- An item keeps the price it had when it was added to a tab, even if you check out after the deal ends.
+- Each order item stores its regular price and the deal name, and the deal name is printed on the receipt.
+- It is separate from the manual **Comp / Discount** button, which still works on top of these prices.
+
 ## Refunds vs Voids
 
 | | Void | Refund |

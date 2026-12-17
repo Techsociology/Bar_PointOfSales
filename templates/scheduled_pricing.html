@@ -1,0 +1,422 @@
+{% extends "base.html" %}
+{% block title %}Scheduled Pricing — Bar POS{% endblock %}
+{% block content %}
+<style>
+  .hh-top { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  .hh-top h2 { margin:0 0 4px; }
+  .hh-sub { font-size:13px; color:var(--text-dim); max-width:640px; margin:0; }
+  .hh-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .hh-pill { display:inline-block; border-radius:99px; padding:4px 11px; font-size:12px; font-weight:700; }
+  .hh-pill.live  { background:rgba(111,143,74,.22); color:var(--success); }
+  .hh-pill.idle  { background:var(--bg-panel-2); color:var(--text-dim); }
+  .hh-pill.warn  { background:rgba(182,72,47,.18); color:var(--danger); }
+  .btn-danger-ghost { background:transparent; border:1px solid var(--danger); color:var(--danger); }
+  .btn-danger-ghost:hover { background:rgba(182,72,47,.12); }
+
+  /* timeline */
+  .hh-tl { background:var(--bg-panel); border:1px solid var(--wood-line); border-radius:12px; padding:12px 16px; margin-bottom:14px; }
+  .hh-row { display:flex; align-items:center; border-top:1px solid var(--wood-line); height:38px; }
+  .hh-row:first-of-type { border-top:none; }
+  .hh-day { width:44px; flex:none; font-size:12px; font-weight:700; color:var(--text-dim); }
+  .hh-track { position:relative; flex:1; height:100%; }
+  .hh-axis { display:flex; }
+  .hh-axis .hh-track { height:18px; }
+  .hh-tick { position:absolute; top:0; font-size:10px; color:var(--text-dim); transform:translateX(-50%); }
+  .hh-grid { position:absolute; top:0; bottom:0; border-left:1px solid var(--wood-line); opacity:.5; }
+  .hh-bar { position:absolute; top:5px; bottom:5px; border-radius:7px; padding:0 8px; font-size:11px; font-weight:700;
+            display:flex; align-items:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+            color:var(--text); text-decoration:none; border:1px solid; z-index:2; }
+  .hh-bar.c0 { background:rgba(209,137,47,.28);  border-color:var(--amber); }
+  .hh-bar.c1 { background:rgba(120,110,200,.28); border-color:#8f86d9; }
+  .hh-bar.c2 { background:rgba(70,160,150,.28);  border-color:#4aa79d; }
+  .hh-bar.c3 { background:rgba(200,90,120,.28);  border-color:#cf6d8a; }
+  .hh-bar.c4 { background:rgba(110,150,70,.28);  border-color:#7fa356; }
+  .hh-bar.sel { outline:3px solid var(--text); outline-offset:1px; }
+  /* disabled deal: a grey layer on top of its colour */
+  .hh-bar.off { color:var(--text-dim); }
+  .hh-bar.off:after { content:""; position:absolute; inset:0; background:rgba(125,118,106,.6); }
+  .hh-bar span { position:relative; z-index:1; }
+  .hh-bar .tm { margin-left:8px; font-weight:500; opacity:.75; }
+  .hh-bar.cont { border-style:dashed; }
+  .hh-h { position:absolute; top:0; bottom:0; width:10px; cursor:ew-resize; z-index:3; touch-action:none; }
+  .hh-h.l { left:0; } .hh-h.r { right:0; }
+  .hh-h:after { content:""; position:absolute; top:28%; bottom:28%; left:3px; width:3px; border-left:1px solid var(--text-dim); border-right:1px solid var(--text-dim); opacity:0; }
+  .hh-bar:hover .hh-h:after, .hh-bar.drag .hh-h:after { opacity:.9; }
+  .hh-bar.drag { z-index:5; outline:2px solid var(--amber); }
+  #hhTip { position:fixed; z-index:50; pointer-events:none; background:var(--text); color:var(--bg); font-weight:800; font-size:13px;
+           padding:3px 9px; border-radius:7px; transform:translate(-50%,-135%); display:none; }
+  #hhHover { position:fixed; z-index:55; pointer-events:none; display:none; background:var(--text); color:var(--bg);
+             padding:7px 11px; border-radius:9px; font-size:13px; line-height:1.35; max-width:260px; box-shadow:0 4px 14px rgba(0,0,0,.25); }
+  #hhHover b { font-size:14px; } #hhHover small { display:block; opacity:.7; font-size:11px; margin-top:2px; }
+  #hhToast { position:fixed; right:18px; bottom:18px; z-index:60; background:var(--bg-panel); border:1px solid var(--wood-line);
+             border-radius:10px; padding:9px 14px; font-size:13px; display:none; }
+  .hh-now { position:absolute; top:0; bottom:0; width:2px; background:var(--danger); z-index:1; }
+  .hh-now:before { content:""; position:absolute; left:-3px; top:-1px; width:8px; height:8px; border-radius:8px; background:var(--danger); }
+  .hh-empty { padding:14px 0 6px; font-size:13px; color:var(--text-dim); }
+
+  /* deal editor */
+  .hh-deal { background:var(--bg-panel); border:1px solid var(--wood-line); border-radius:12px; overflow:hidden; }
+  .hh-dhead { display:flex; align-items:center; gap:14px; padding:12px 16px; flex-wrap:wrap; }
+  .hh-dhead .t { font-size:16px; font-weight:800; }
+  .hh-dhead .m { color:var(--text-dim); font-size:13px; }
+  .hh-sw { all:unset; cursor:pointer; width:42px; height:24px; border-radius:99px; background:var(--amber); position:relative; flex:none; }
+  .hh-sw:after { content:""; position:absolute; right:3px; top:3px; width:18px; height:18px; border-radius:99px; background:#fff; }
+  .hh-sw.off { background:#6b6254; }
+  .hh-sw.off:after { right:auto; left:3px; }
+  .hh-body { padding:0 16px 16px; }
+  .hh-times { margin:0 0 12px; }
+  .hh-times summary { cursor:pointer; font-size:13px; color:var(--amber); font-weight:600; }
+  .hh-times .grid { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:flex-end; margin-top:10px; font-size:13px; }
+  .hh-times label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--text-dim); }
+  .hh-times .days label { flex-direction:row; align-items:center; gap:4px; display:inline-flex; margin-right:10px; font-size:13px; color:var(--text); }
+  .hh-bar2 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+  .hh-chip input { display:none; }
+  .hh-chip span { display:inline-block; border:1px solid var(--wood-line); border-radius:99px; padding:4px 12px; font-size:12px; cursor:pointer; background:var(--bg-panel-2); color:var(--text); }
+  .hh-chip input:checked + span { background:var(--amber-glow); border-color:var(--amber); color:var(--amber); font-weight:700; }
+  .hh-qf { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--text-dim); }
+  .hh-qf input { width:62px; padding:4px 6px; }
+  .hh-table { width:100%; border-collapse:collapse; font-size:14px; }
+  .hh-table th { text-align:left; font-size:11px; letter-spacing:.07em; text-transform:uppercase; color:var(--text-dim); padding:8px 12px; background:var(--bg-panel-2); }
+  .hh-table td { padding:6px 12px; border-top:1px solid var(--wood-line); }
+  .hh-table .was { color:var(--text-dim); }
+  .hh-table .sv { color:var(--success); font-weight:700; }
+  .hh-table input.hp { width:96px; padding:5px 8px; font-weight:700; color:var(--amber); }
+  .hh-table .nodeal { color:var(--text-dim); font-size:12px; margin-left:6px; }
+  .hh-table tr.hide { display:none; }
+  .hh-cat td { font-size:11px; letter-spacing:.07em; text-transform:uppercase; color:var(--text-dim); background:var(--bg); padding:5px 12px; }
+  .hh-foot { display:flex; align-items:center; gap:14px; margin-top:14px; flex-wrap:wrap; }
+  .hh-err { color:var(--danger); font-size:13px; }
+</style>
+
+<div class="hh-top">
+  <div>
+    <h2>Scheduled Pricing</h2>
+    <p class="hh-sub">Click a bar to open a deal, drag either end of a bar to change its time, then set the price of each drink. Prices follow this computer's clock
+      ({{ now_txt }} now). Items already on an open tab keep the price they had when they were added.</p>
+  </div>
+  <div class="hh-actions">
+    {% if live %}
+      <span class="hh-pill live">● Live · ends {{ ends_txt }}</span>
+      <form method="post" action="{{ url_for('admin_scheduled_pricing_end_early') }}" style="display:inline;"
+            onsubmit="return confirm('End the running deal now? It starts again at its next scheduled time.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-danger-ghost btn-sm">End early</button>
+      </form>
+    {% else %}
+      <span class="hh-pill idle">No deal running</span>
+    {% endif %}
+    <a class="btn btn-amber btn-sm" href="{{ url_for('admin_scheduled_pricing', new=1) }}">+ New deal</a>
+  </div>
+</div>
+
+<div class="hh-tl" id="hhTl">
+  <div class="hh-row hh-axis"><div class="hh-day"></div>
+    <div class="hh-track">{% for t in ticks %}<div class="hh-tick" style="left:{{ t.left }}%;">{{ t.label }}</div>{% endfor %}</div>
+  </div>
+  {% for row in rows %}
+  <div class="hh-row"><div class="hh-day">{{ row.name }}</div>
+    <div class="hh-track">
+      {% for t in ticks %}<div class="hh-grid" style="left:{{ t.left }}%;"></div>{% endfor %}
+      {% for sg in row.segs %}
+      <a class="hh-bar c{{ sg.color }}{% if sg.off %} off{% endif %}{% if sg.selected %} sel{% endif %}{% if sg.part == 'cont' %} cont{% endif %}"
+         data-deal="{{ sg.id }}" data-name="{{ sg.name }}" data-off="{{ 1 if sg.off else 0 }}" data-part="{{ sg.part }}" data-s="{{ sg.s }}" data-e="{{ sg.e }}"
+         style="left:{{ sg.left }}%;width:{{ sg.width }}%;"
+         href="{{ url_for('admin_scheduled_pricing', deal=sg.id) }}">
+        {% if sg.part != 'cont' %}<i class="hh-h l" data-edge="s"></i>{% endif %}
+        <span class="nm">{% if sg.part == 'cont' %}↳ {% endif %}{{ sg.name }}{% if sg.off %} · off{% endif %}</span>
+        <span class="tm">{{ sg.t0 }}–{{ sg.t1 }}</span>
+        {% if sg.part != 'start' %}<i class="hh-h r" data-edge="e"></i>{% endif %}
+      </a>
+      {% endfor %}
+      {% if row.mark is not none %}<div class="hh-now" style="left:{{ row.mark }}%;"></div>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% if not deals %}<div class="hh-empty">No deals yet. Fill in the form below to create your first one.</div>{% endif %}
+</div>
+
+<div class="hh-deal">
+  {% if not is_new %}
+  <div class="hh-dhead">
+    <form method="post" action="{{ url_for('admin_scheduled_pricing_toggle', rule_id=ed.id) }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="hh-sw {{ '' if ed.active else 'off' }}" title="{{ 'Turn off' if ed.active else 'Turn on' }}"></button>
+    </form>
+    <div>
+      <span class="t" {% if not ed.active %}style="color:var(--text-dim);"{% endif %}>{{ ed.name }}</span>
+      {% if not ed.active %}<span class="hh-pill idle">Off</span>
+      {% elif ed.paused %}<span class="hh-pill warn">Ended early · back at next window</span>
+      {% elif ed.live %}<span class="hh-pill live">● Live now</span>{% endif %}
+      <div class="m">{{ ed.summary }}</div>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px;">
+      {% if ed.paused %}
+      <form method="post" action="{{ url_for('admin_scheduled_pricing_resume', rule_id=ed.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-ghost btn-sm">Resume now</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('admin_scheduled_pricing_delete', rule_id=ed.id) }}" style="display:inline;"
+            onsubmit="return confirm('Delete this deal and its prices?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-ghost btn-sm">Delete</button>
+      </form>
+    </div>
+  </div>
+  {% else %}
+  <div class="hh-dhead"><span class="t">New deal</span></div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('admin_scheduled_pricing_save') }}" id="hhForm" class="hh-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if ed.id %}<input type="hidden" name="deal_id" value="{{ ed.id }}">{% endif %}
+
+    <details class="hh-times" {% if is_new or ed.retry %}open{% endif %}>
+      <summary>Name &amp; times</summary>
+      <div class="grid">
+        <label>Name <span style="font-size:11px;">(optional, shown on the register and receipt)</span>
+          <input type="text" name="name" value="{{ ed.name }}" placeholder="Happy Hour" maxlength="40"></label>
+        <div class="days"><div style="font-size:12px;color:var(--text-dim);margin-bottom:4px;">Days</div>
+          {% for d in day_names %}
+          <label><input type="checkbox" name="days" value="{{ loop.index0 }}" {% if loop.index0 in ed.days %}checked{% endif %}> {{ d }}</label>
+          {% endfor %}
+        </div>
+        <label>From <input type="time" name="start_time" id="hhFrom" value="{{ ed.start }}" required></label>
+        <label>Until <input type="time" name="end_time" id="hhUntil" value="{{ ed.end }}" required></label>
+        <label style="flex-direction:row;align-items:center;gap:6px;color:var(--text);font-size:13px;">
+          <input type="checkbox" name="overnight" id="hhNight" value="1" {% if ed.overnight %}checked{% endif %}> Ends the next day (past midnight)</label>
+        <label>Last call: keep the deal for
+          <span><input type="number" name="grace_min" min="0" max="120" value="{{ ed.grace }}" style="width:70px;"> extra min</span></label>
+      </div>
+      <p style="font-size:11px;color:var(--text-dim);margin:8px 0 0;">The end time is exclusive (17:00–19:00 covers 17:00 up to 18:59).
+        Use 00:00–23:59 for the whole day. “Until” must be later than “From”, unless you tick “Ends the next day” (then it must be earlier, e.g. 22:00 → 02:00).</p>
+    </details>
+
+    <div class="hh-bar2">
+      <span style="font-size:12px;color:var(--text-dim);">Drinks:</span>
+      {% for c in cats %}
+      <label class="hh-chip"><input type="checkbox" name="category_ids" value="{{ c.id }}" {% if c.id in ed.cats %}checked{% endif %}><span>{{ c.name }}</span></label>
+      {% endfor %}
+      <span style="width:12px;"></span>
+      <span class="hh-qf">Quick fill:
+        <input type="number" id="qfPct" value="30" min="1" max="100" step="1">% off
+        <button type="button" class="btn btn-ghost btn-sm" id="qfPctGo">Apply</button></span>
+      <span class="hh-qf">−$<input type="number" id="qfAmt" value="1.00" min="0" step="0.25">
+        <button type="button" class="btn btn-ghost btn-sm" id="qfAmtGo">Apply</button></span>
+      <button type="button" class="btn btn-ghost btn-sm" id="qfClear">Clear prices</button>
+    </div>
+
+    <table class="hh-table">
+      <thead><tr><th>Drink</th><th>Regular</th><th>Happy price</th><th>Customer saves</th></tr></thead>
+      <tbody>
+        {% set ns = namespace(cat=none) %}
+        {% for p in products %}
+        {% if ns.cat != p.cat_name %}{% set ns.cat = p.cat_name %}
+        <tr class="hh-cat" data-cat="{{ p.category_id or 0 }}"><td colspan="4">{{ p.cat_name }}</td></tr>
+        {% endif %}
+        <tr class="hh-prod" data-cat="{{ p.category_id or 0 }}" data-reg="{{ '%.2f' % p.price }}">
+          <td><strong>{{ p.name }}</strong></td>
+          <td class="was">${{ '%.2f' % p.price }}</td>
+          <td><input type="number" class="hp" step="0.01" min="0" name="price_{{ p.id }}"
+                     value="{{ ed.prices.get(p.id, '') }}" placeholder="—"><span class="nodeal"></span></td>
+          <td class="sv"></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="hh-foot">
+      <button type="submit" class="btn btn-amber">Save deal</button>
+      <span class="hh-err" id="hhErr"></span>
+      <span style="font-size:12px;color:var(--text-dim);">A drink with an empty price, or a price at/above its regular price, gets no deal.
+        If two deals overlap, the lowest price wins. The register picks up changes within a minute.</span>
+    </div>
+  </form>
+</div>
+
+<script>
+  (function () {
+    var form = document.getElementById("hhForm");
+    var chips = form.querySelectorAll('input[name="category_ids"]');
+    var rows  = form.querySelectorAll("tr[data-cat]");
+    var err   = document.getElementById("hhErr");
+
+    function r2(x) { return Math.round((x + 1e-9) * 100) / 100; }
+
+    function syncRows() {
+      var on = {};
+      chips.forEach(function (c) { if (c.checked) on[c.value] = true; });
+      rows.forEach(function (tr) {
+        var show = !!on[tr.dataset.cat];
+        tr.classList.toggle("hide", !show);
+        var inp = tr.querySelector("input.hp");
+        if (inp) inp.disabled = !show;          // hidden drinks are not submitted
+      });
+      // a category header with no visible drinks never shows (its own data-cat is the same as its drinks)
+    }
+    function refreshRow(tr) {
+      var inp = tr.querySelector("input.hp"); if (!inp) return;
+      var reg = parseFloat(tr.dataset.reg), v = parseFloat(inp.value);
+      var sv = tr.querySelector(".sv"), nd = tr.querySelector(".nodeal");
+      if (inp.value !== "" && !isNaN(v) && v < reg - 0.004) { sv.textContent = "$" + r2(reg - v).toFixed(2); nd.textContent = ""; }
+      else { sv.textContent = "—"; nd.textContent = inp.value === "" ? "" : "no deal"; }
+    }
+    function visibleInputs() {
+      return Array.prototype.filter.call(form.querySelectorAll("tr.hh-prod:not(.hide) input.hp"), function (i) { return !i.disabled; });
+    }
+    function fill(fn) {
+      visibleInputs().forEach(function (inp) {
+        var tr = inp.closest("tr"), reg = parseFloat(tr.dataset.reg);
+        inp.value = fn(reg); refreshRow(tr);
+      });
+    }
+    chips.forEach(function (c) { c.addEventListener("change", syncRows); });
+    form.addEventListener("input", function (e) { var tr = e.target.closest && e.target.closest("tr.hh-prod"); if (tr) refreshRow(tr); });
+    document.getElementById("qfPctGo").onclick = function () {
+      var p = parseFloat(document.getElementById("qfPct").value);
+      if (!(p > 0 && p <= 100)) return;
+      fill(function (reg) { return r2(reg * (1 - p / 100)).toFixed(2); });
+    };
+    document.getElementById("qfAmtGo").onclick = function () {
+      var a = parseFloat(document.getElementById("qfAmt").value);
+      if (!(a >= 0)) return;
+      fill(function (reg) { return Math.max(0, r2(reg - a)).toFixed(2); });
+    };
+    document.getElementById("qfClear").onclick = function () { fill(function () { return ""; }); };
+    syncRows();
+    form.querySelectorAll("tr.hh-prod").forEach(refreshRow);
+
+    // Until vs From (the server enforces this too)
+    var from = document.getElementById("hhFrom"), until = document.getElementById("hhUntil"), night = document.getElementById("hhNight");
+    function checkTimes() {
+      var msg = "";
+      if (from.value && until.value) {
+        if (night.checked && until.value >= from.value) msg = "With “Ends the next day”, Until must be earlier than From.";
+        else if (!night.checked && until.value <= from.value) msg = "Until must be later than From (tick “Ends the next day” for a deal past midnight).";
+      }
+      until.setCustomValidity(msg);
+    }
+    [from, until, night].forEach(function (el) { el.addEventListener("input", checkTimes); el.addEventListener("change", checkTimes); });
+    checkTimes();
+
+    form.addEventListener("submit", function (e) {
+      err.textContent = "";
+      if (!Array.prototype.some.call(chips, function (c) { return c.checked; })) {
+        e.preventDefault(); err.textContent = "Choose at least one category."; return;
+      }
+      var any = visibleInputs().some(function (i) {
+        var v = parseFloat(i.value); return i.value !== "" && v < parseFloat(i.closest("tr").dataset.reg) - 0.004;
+      });
+      if (!any) { e.preventDefault(); err.textContent = "Set a happy price (lower than regular) for at least one drink."; }
+    });
+  })();
+</script>
+
+<div id="hhTip"></div><div id="hhHover"></div><div id="hhToast"></div>
+<script>
+  // // drag either end of a bar to change a deal's start / end (5-minute steps, saved on release) //
+  (function () {
+    var tl = document.getElementById("hhTl"), tip = document.getElementById("hhTip"), toast = document.getElementById("hhToast");
+    var TOKEN = {{ csrf_token()|tojson }}, URL_T = {{ url_for('admin_scheduled_pricing_times', rule_id=0)|tojson }};
+    var SNAP = 5, MINLEN = 15;
+    function hhmm(m) { m = Math.max(0, Math.min(1440, m)); return m >= 1440 ? "24:00" : ("0" + Math.floor(m / 60)).slice(-2) + ":" + ("0" + (m % 60)).slice(-2); }
+    function say(msg, bad) { toast.textContent = msg; toast.style.display = "block"; toast.style.borderColor = bad ? "var(--danger)" : "var(--success)";
+      clearTimeout(say.t); say.t = setTimeout(function () { toast.style.display = "none"; }, 2600); }
+    function bars(deal) { return tl.querySelectorAll('.hh-bar[data-deal="' + deal + '"]'); }
+    function paint(bar) {
+      var s = +bar.dataset.s, e = +bar.dataset.e;
+      bar.style.left = (s * 100 / 1440) + "%"; bar.style.width = Math.max(0.4, (e - s) * 100 / 1440) + "%";
+      bar.querySelector(".tm").textContent = hhmm(s) + "–" + hhmm(e);
+    }
+    // a deal's real start / end, read from its bars
+    function dealTimes(deal) {
+      var s = null, e = null, night = false;
+      bars(deal).forEach(function (b) {
+        if (b.dataset.part === "full") { s = +b.dataset.s; e = +b.dataset.e; }
+        if (b.dataset.part === "start") { s = +b.dataset.s; night = true; }
+        if (b.dataset.part === "cont") { e = +b.dataset.e; night = true; }
+      });
+      return { s: s, e: e, night: night };
+    }
+    function setTimes(deal, s, e, night) {
+      bars(deal).forEach(function (b) {
+        if (b.dataset.part === "full") { b.dataset.s = s; b.dataset.e = e; }
+        if (b.dataset.part === "start") { b.dataset.s = s; b.dataset.e = 1440; }
+        if (b.dataset.part === "cont") { b.dataset.s = 0; b.dataset.e = e; }
+        paint(b);
+      });
+    }
+    var drag = null;
+    // hover card: deal name + its time (read live from the bars, so it is right after a drag too)
+    var hov = document.getElementById("hhHover");
+    function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+    function hoverHtml(bar, onHandle) {
+      var t = dealTimes(bar.dataset.deal);
+      var when = t.night ? hhmm(t.s) + " → " + hhmm(t.e) + " (next day)" : hhmm(t.s) + "–" + hhmm(t.e);
+      return "<b>" + esc(bar.dataset.name) + "</b><br>" + when + (bar.dataset.off === "1" ? " · off" : "") +
+             (onHandle ? "<small>Drag to change the time</small>" : "");
+    }
+    tl.addEventListener("pointermove", function (ev) {
+      var bar = ev.target.closest && ev.target.closest(".hh-bar");
+      if (drag || !bar) { hov.style.display = "none"; return; }
+      hov.innerHTML = hoverHtml(bar, !!ev.target.closest(".hh-h"));
+      hov.style.display = "block";
+      var x = Math.min(ev.clientX + 14, window.innerWidth - hov.offsetWidth - 8);
+      hov.style.left = Math.max(8, x) + "px"; hov.style.top = (ev.clientY + 18) + "px";
+    });
+    tl.addEventListener("pointerleave", function () { hov.style.display = "none"; });
+    tl.addEventListener("pointerdown", function (ev) {
+      var h = ev.target.closest(".hh-h"); if (!h) return;
+      ev.preventDefault(); ev.stopPropagation();
+      var bar = h.closest(".hh-bar"), track = bar.parentNode, rect = track.getBoundingClientRect();
+      var deal = bar.dataset.deal, t = dealTimes(deal);
+      drag = { h: h, bar: bar, deal: deal, edge: h.dataset.edge, rect: rect, orig: t, cur: { s: t.s, e: t.e }, moved: false, pid: ev.pointerId };
+      hov.style.display = "none";
+      bars(deal).forEach(function (b) { b.classList.add("drag"); });
+      h.setPointerCapture(ev.pointerId);
+      showTip(ev);
+    });
+    function minuteAt(ev) { return Math.round(((ev.clientX - drag.rect.left) / drag.rect.width * 1440) / SNAP) * SNAP; }
+    function showTip(ev) {
+      var v = drag.edge === "s" ? drag.cur.s : drag.cur.e;
+      tip.textContent = hhmm(v); tip.style.display = "block"; tip.style.left = ev.clientX + "px"; tip.style.top = (ev.clientY - 4) + "px";
+    }
+    tl.addEventListener("pointermove", function (ev) {
+      if (!drag) return;
+      var m = minuteAt(ev), o = drag.orig, s = o.s, e = o.e;
+      if (drag.edge === "s") {
+        // normal deal: start < end - MINLEN.  Overnight deal: start must stay later than the end (+ MINLEN), max 23:55
+        s = o.night ? Math.max(e + MINLEN, Math.min(1440 - SNAP, m)) : Math.max(0, Math.min(e - MINLEN, m));
+      } else {
+        e = o.night ? Math.max(SNAP, Math.min(s - MINLEN, m)) : Math.min(1440, Math.max(s + MINLEN, m));
+      }
+      if (s !== drag.cur.s || e !== drag.cur.e) drag.moved = true;
+      drag.cur = { s: s, e: e }; setTimes(drag.deal, s, e, o.night); showTip(ev);
+    });
+    function finish(ev, cancel) {
+      if (!drag) return; var d = drag; drag = null; tip.style.display = "none";
+      bars(d.deal).forEach(function (b) { b.classList.remove("drag"); });
+      if (cancel || !d.moved) { if (cancel) setTimes(d.deal, d.orig.s, d.orig.e, d.orig.night); return; }
+      d.bar.dataset.noclick = "1"; setTimeout(function () { delete d.bar.dataset.noclick; }, 0);
+      var body = new URLSearchParams({ start_time: hhmm(d.cur.s), end_time: hhmm(d.cur.e) });
+      fetch(URL_T.replace(/0\/times$/, d.deal + "/times"), { method: "POST", headers: { "X-CSRFToken": TOKEN, "Content-Type": "application/x-www-form-urlencoded" }, body: body, credentials: "same-origin" })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (x) {
+          if (!x.ok) { setTimes(d.deal, d.orig.s, d.orig.e, d.orig.night); say(x.j.error || "Could not save.", true); return; }
+          var f = document.querySelector('#hhForm input[name="deal_id"]');
+          if (f && f.value === String(d.deal)) {                       // the deal that is open in the editor
+            document.getElementById("hhFrom").value = x.j.start; document.getElementById("hhUntil").value = x.j.end === "23:59" ? "23:59" : x.j.end;
+            document.getElementById("hhUntil").dispatchEvent(new Event("input"));
+            var m = document.querySelector(".hh-dhead .m"); if (m) m.textContent = x.j.summary;
+          }
+          say("Saved " + x.j.start + "–" + (x.j.end === "23:59" ? "24:00" : x.j.end));
+        })
+        .catch(function () { setTimes(d.deal, d.orig.s, d.orig.e, d.orig.night); say("Could not save (no connection).", true); });
+    }
+    tl.addEventListener("pointerup", function (ev) { finish(ev, false); });
+    tl.addEventListener("pointercancel", function (ev) { finish(ev, true); });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && drag) finish(ev, true); });
+    tl.addEventListener("click", function (ev) { var b = ev.target.closest(".hh-bar"); if (b && (b.dataset.noclick || ev.target.closest(".hh-h"))) ev.preventDefault(); });
+  })();
+</script>
+{% endblock %}

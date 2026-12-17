@@ -1,13 +1,14 @@
 import os
 import sys
 import json
+import re
 import secrets
 import base64
 import uuid
 import urllib.request
 import urllib.error
 from functools import wraps
-from datetime import datetime
+from datetime import datetime, timedelta
 
 
 from flask import (
@@ -399,6 +400,7 @@ def pos():
     cr_key, _        = card_secret(conn)
     card_reader_live = card_reader_active(conn) and bool(cr_key)
     pos_tax_rate     = float(db.get_setting(conn, "tax_rate", "0") or "0")
+    deal_rules       = active_rules(conn)
     conn.close()
 
     mods_by_product = {}
@@ -407,16 +409,18 @@ def pos():
             {"id": m["id"], "name": m["name"], "price_delta": m["price_delta"]}
         )
 
-    products_json = [
-        {
+    products_json = []
+    for p in products:
+        eff_price, eff_deal = effective_price(deal_rules, p)
+        products_json.append({
             "id": p["id"],
             "name": p["name"],
-            "price": p["price"],
+            "price": eff_price,
+            "list_price": p["price"],
+            "deal": eff_deal,
             "category_id": p["category_id"],
             "modifiers": mods_by_product.get(p["id"], []),
-        }
-        for p in products
-    ]
+        })
 
     return render_template(
         "pos.html",
@@ -431,6 +435,138 @@ def pos():
         card_reader_type=cr_type,
         tax_rate=pos_tax_rate,
     )
+
+# ---- Happy hour / scheduled pricing ----
+# Prices are decided by the SERVER clock. A tab keeps the price an item had when it was added.
+
+def _now():
+    return datetime.now()
+
+def _hhmm_to_min(v):
+    h, m = str(v).split(":")
+    return int(h) * 60 + int(m)
+
+def _g(rule, key, default=None):
+    try:
+        v = rule[key]
+    except (KeyError, IndexError):
+        return default
+    return default if v is None else v
+
+def _window(rule):
+    """(start, end) in minutes. end > 1440 = the window runs past midnight; start == end = all day."""
+    start, end = _hhmm_to_min(rule["start_time"]), _hhmm_to_min(rule["end_time"])
+    if end == 23 * 60 + 59:                # "until 23:59" means through the end of the day
+        end = 24 * 60
+    return start, end
+
+def rule_matches(rule, now):
+    """Is this deal's day/time window open at `now`? A window that runs past midnight
+    (22:00-02:00) belongs to the day it started on. Includes last-call grace and End early."""
+    paused = _g(rule, "paused_until")
+    if paused:
+        try:
+            if now < datetime.strptime(paused, "%Y-%m-%d %H:%M"):
+                return False
+        except ValueError:
+            pass
+    days = {int(d) for d in str(rule["days"] or "").split(",") if d.strip() != ""}
+    start, end = _window(rule)
+    grace = max(0, int(_g(rule, "grace_min", 0) or 0))
+    cur, wd = now.hour * 60 + now.minute, now.weekday()
+    if start == end:                       # same start and end = all day
+        return wd in days
+    if start < end:
+        return wd in days and start <= cur < min(end + grace, 24 * 60)
+    return (wd in days and cur >= start) or (((wd - 1) % 7) in days and cur < min(end + grace, start))
+
+def window_close(rule, now):
+    """When the window that is open at `now` closes (grace included)."""
+    start, end = _window(rule)
+    grace = max(0, int(_g(rule, "grace_min", 0) or 0))
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if start == end:
+        return midnight + timedelta(days=1)
+    if start < end:
+        return midnight + timedelta(minutes=min(end + grace, 24 * 60))
+    base = midnight + timedelta(days=1) if now.hour * 60 + now.minute >= start else midnight
+    return base + timedelta(minutes=min(end + grace, start))
+
+def _scope_ids(rule):
+    return {int(x) for x in str(_g(rule, "scope_id", "")).split(",") if x.strip().isdigit()}
+
+def _load_rules(conn, only_active=True):
+    """Deals as dicts; d["items"] = {product_id: happy price}."""
+    items = {}
+    for it in conn.execute("SELECT rule_id, product_id, price FROM price_rule_items"):
+        items.setdefault(it["rule_id"], {})[it["product_id"]] = it["price"]
+    sql = "SELECT * FROM price_rules" + (" WHERE active = 1" if only_active else "") + " ORDER BY id"
+    out = []
+    for r in conn.execute(sql):
+        d = dict(r)
+        d["items"] = items.get(r["id"], {})
+        out.append(d)
+    return out
+
+def active_rules(conn, now=None):
+    now = now or _now()
+    return [r for r in _load_rules(conn) if rule_matches(r, now)]
+
+def effective_price(rules, product):
+    """Best (lowest) price among matching deals; a deal never raises a price."""
+    price, deal = product["price"], None
+    for r in rules:
+        p = (r.get("items") or {}).get(product["id"])
+        if p is not None and p < price - 0.004:
+            price, deal = round(p, 2), r["name"]
+    return price, deal
+
+def reprice_item(conn, it, now, strict):
+    """Server-side pricing for one cart item (never trust the browser's price).
+    strict=True : always the price that is valid right now (used when adding to a tab).
+    strict=False: keep the browser's price if it is a legitimate price for that product
+                  (list price or any active rule's price), else use the current one."""
+    pid = it.get("product_id")
+    prod = conn.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone() if pid else None
+    out = dict(it)
+    out.setdefault("modifiers", [])
+    if not prod:                           # free-form item: nothing to check it against
+        out["list_price"], out["deal_name"] = None, None
+        return out
+    price, deal = effective_price(active_rules(conn, now), prod)
+    if not strict:
+        try:
+            client = float(it.get("base_price"))
+        except (TypeError, ValueError):
+            client = None
+        if client is not None:
+            candidates = [(prod["price"], None)]
+            for r in _load_rules(conn):
+                if prod["id"] in r["items"]:
+                    candidates.append((round(r["items"][prod["id"]], 2), r["name"]))
+            for cp, cname in candidates:
+                if abs(cp - client) < 0.005:
+                    price, deal = cp, cname
+                    break
+    try:
+        qty = max(1, int(it.get("quantity") or 1))
+    except (TypeError, ValueError):
+        qty = 1
+    mods = []
+    for m in (it.get("modifiers") or []):
+        dbm = None
+        if m.get("id") is not None:
+            dbm = conn.execute("SELECT * FROM modifiers WHERE id = ? AND product_id = ?",
+                               (m.get("id"), prod["id"])).fetchone()
+        mods.append({"id": m.get("id"),
+                     "name": dbm["name"] if dbm else m.get("name"),
+                     "price_delta": dbm["price_delta"] if dbm else float(m.get("price_delta") or 0)})
+    out.update({
+        "product_name": prod["name"], "base_price": price, "quantity": qty, "modifiers": mods,
+        "line_total": round((price + sum(m["price_delta"] for m in mods)) * qty, 2),
+        "list_price": prod["price"], "deal_name": deal,
+    })
+    return out
 
 @app.route("/api/order", methods=["POST"])
 @csrf.exempt
@@ -465,6 +601,8 @@ def api_create_order():
         conn.close()
         return jsonify({"error": "Cart is empty."}), 400
 
+    now_ = _now()
+    items = [reprice_item(conn, it, now_, strict=False) for it in items]
     subtotal  = sum(it["line_total"] for it in items)
     tax_rate  = float(db.get_setting(conn, "tax_rate", "0") or "0") / 100.0
     taxable   = max(0.0, subtotal - discount)
@@ -517,8 +655,8 @@ def api_create_order():
     for it in items:
         cur.execute(
             "INSERT INTO order_items "
-            "(order_id, product_id, product_name, base_price, quantity, modifiers_json, line_total) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "(order_id, product_id, product_name, base_price, quantity, modifiers_json, line_total, list_price, deal_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 order_id,
                 it.get("product_id"),
@@ -527,6 +665,8 @@ def api_create_order():
                 it["quantity"],
                 json.dumps(it.get("modifiers", [])),
                 it["line_total"],
+                it.get("list_price"),
+                it.get("deal_name"),
             ),
         )
     conn.commit()
@@ -579,6 +719,8 @@ def api_get_ticket(ticket_id):
             "quantity":     it["quantity"],
             "modifiers":    json.loads(it["modifiers_json"] or "[]"),
             "line_total":   it["line_total"],
+            "list_price":   it["list_price"],
+            "deal_name":    it["deal_name"],
         })
     return jsonify({
         "id":    ticket["id"],
@@ -600,11 +742,13 @@ def api_ticket_add_item(ticket_id):
     data  = request.get_json(force=True)
     items = data.get("items", [])
     cur   = conn.cursor()
+    now_  = _now()
     for it in items:
+        it = reprice_item(conn, it, now_, strict=True)     # the server clock decides the price
         cur.execute(
             "INSERT INTO ticket_items "
-            "(ticket_id, product_id, product_name, base_price, quantity, modifiers_json, line_total) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "(ticket_id, product_id, product_name, base_price, quantity, modifiers_json, line_total, list_price, deal_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 ticket_id,
                 it.get("product_id"),
@@ -613,6 +757,8 @@ def api_ticket_add_item(ticket_id):
                 it["quantity"],
                 json.dumps(it.get("modifiers", [])),
                 it["line_total"],
+                it.get("list_price"),
+                it.get("deal_name"),
             ),
         )
     conn.commit()
@@ -754,10 +900,10 @@ def api_ticket_checkout(ticket_id):
     for it in items:
         cur.execute(
             "INSERT INTO order_items "
-            "(order_id, product_id, product_name, base_price, quantity, modifiers_json, line_total) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "(order_id, product_id, product_name, base_price, quantity, modifiers_json, line_total, list_price, deal_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (order_id, it["product_id"], it["product_name"], it["base_price"],
-             it["quantity"], it["modifiers_json"], it["line_total"]),
+             it["quantity"], it["modifiers_json"], it["line_total"], it["list_price"], it["deal_name"]),
         )
     cur.execute("DELETE FROM ticket_items WHERE ticket_id = ?", (ticket_id,))
     cur.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
@@ -1815,6 +1961,309 @@ def admin_card_charge_refresh(checkout_id):
         flash(str(e), "error")
     return redirect(url_for("admin_card_charges"))
 
+# ---- Happy hour admin + live prices ----
+
+@app.route("/api/prices")
+@login_required
+def api_prices():
+    """Current effective price per product (the register polls this so prices change on time)."""
+    conn = db.get_db()
+    now_ = _now()
+    rules = active_rules(conn, now_)
+    out = {}
+    for p in conn.execute("SELECT * FROM products WHERE active = 1"):
+        price, deal = effective_price(rules, p)
+        out[str(p["id"])] = {"price": price, "list_price": p["price"], "deal": deal}
+    conn.close()
+    return jsonify({"prices": out, "as_of": now_.strftime("%a %H:%M")})
+
+_DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+def _hhmm_valid(v):
+    m = re.match(r"^(\d{1,2}):(\d{2})$", (v or "").strip())
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        return None
+    return "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+
+def _fmt_min(m):
+    m = int(m) % 1440
+    return "%02d:%02d" % (m // 60, m % 60)
+
+def _days_txt(days):
+    if len(days) == 7:
+        return "Every day"
+    if days == [0, 1, 2, 3, 4]:
+        return "Mon–Fri"
+    return ", ".join(_DAY_NAMES[d] for d in days)
+
+def _when_txt(rule):
+    s, e = _window(rule)
+    if s == e or (s == 0 and e == 1440):
+        return "All day"
+    return "%s–%s%s" % (rule["start_time"], rule["end_time"], " (next day)" if e < s else "")
+
+@app.route("/admin/scheduled-pricing")
+@admin_required
+def admin_scheduled_pricing():
+    return _scheduled_pricing_page(request.args.get("deal", type=int), bool(request.args.get("new")))
+
+def _scheduled_pricing_page(sel_id=None, want_new=False, override=None):
+    """Render the page. `override` = the submitted form of a rejected save, so nothing has to be retyped."""
+    conn = db.get_db()
+    now_ = _now()
+    rules      = _load_rules(conn, only_active=False)
+    categories = conn.execute("SELECT * FROM categories ORDER BY name").fetchall()
+    products   = conn.execute(
+        "SELECT p.*, COALESCE(c.name, 'Other') AS cat_name FROM products p "
+        "LEFT JOIN categories c ON c.id = p.category_id WHERE p.active = 1 "
+        "ORDER BY COALESCE(c.name, 'zzz'), p.name").fetchall()
+    conn.close()
+
+    live = [r for r in rules if r["active"] and rule_matches(r, now_)]
+    live_ids = {r["id"] for r in live}
+    ends_txt = min(window_close(r, now_) for r in live).strftime("%H:%M") if live else None
+
+    # // timeline: fixed 00:00 -> 24:00. A deal that ends the next day is drawn in two pieces //
+    ticks = [{"left": round(m * 100.0 / 1440, 3), "label": "24:00" if m == 1440 else _fmt_min(m)}
+             for m in range(0, 1441, 120)]
+    is_new = want_new or not rules
+    selected = next((r for r in rules if r["id"] == sel_id), None)
+    if selected is None and not is_new:
+        selected = next((r for r in rules if r["id"] in live_ids), rules[0])
+    if selected is not None and want_new:
+        selected = None
+
+    pal = {r["id"]: i % 5 for i, r in enumerate(rules)}
+    today = now_.weekday()
+    now_min = now_.hour * 60 + now_.minute
+    rows = [{"name": _DAY_NAMES[d], "segs": [], "mark": round(now_min * 100.0 / 1440, 3) if d == today else None}
+            for d in range(7)]
+    for r in rules:
+        s_, e_ = _window(r)
+        all_day = s_ == e_
+        if all_day:
+            s_, e_ = 0, 1440
+        night = e_ < s_
+        for d in sorted(int(x) for x in str(r["days"]).split(",") if x.strip() != ""):
+            base = {"id": r["id"], "name": r["name"], "color": pal[r["id"]], "off": not r["active"],
+                    "selected": selected is not None and r["id"] == selected["id"]}
+            if night:
+                rows[d]["segs"].append(dict(base, part="start", s=s_, e=1440))
+                rows[(d + 1) % 7]["segs"].append(dict(base, part="cont", s=0, e=e_))
+            else:
+                rows[d]["segs"].append(dict(base, part="full", s=s_, e=e_))
+    for row in rows:
+        for sg in row["segs"]:
+            sg["left"] = round(sg["s"] * 100.0 / 1440, 3)
+            sg["width"] = round(max(0.4, (sg["e"] - sg["s"]) * 100.0 / 1440), 3)
+            sg["t0"], sg["t1"] = ("24:00" if sg["s"] >= 1440 else _fmt_min(sg["s"])), ("24:00" if sg["e"] >= 1440 else _fmt_min(sg["e"]))
+
+    ed = {"id": None, "name": "", "days": [0, 1, 2, 3, 4], "start": "17:00", "end": "19:00", "overnight": False,
+          "grace": 0, "cats": set(), "prices": {}, "active": 1, "paused": None, "summary": "", "retry": False}
+    if selected is not None:
+        s_, e_ = _window(selected)
+        paused = None
+        if selected["paused_until"]:
+            try:
+                pu = datetime.strptime(selected["paused_until"], "%Y-%m-%d %H:%M")
+                paused = pu.strftime("%H:%M") if now_ < pu else None
+            except ValueError:
+                paused = None
+        days = sorted(int(x) for x in str(selected["days"]).split(",") if x.strip() != "")
+        ed.update({"id": selected["id"], "name": selected["name"], "days": days,
+                   "start": selected["start_time"], "end": selected["end_time"], "overnight": e_ < s_,
+                   "grace": selected["grace_min"], "cats": _scope_ids(selected),
+                   "prices": {k: "%.2f" % v for k, v in selected["items"].items()},
+                   "active": selected["active"], "paused": paused,
+                   "live": selected["id"] in live_ids,
+                   "summary": "%s · %s%s" % (_days_txt(days), _when_txt(selected),
+                                             (" · last call +%d min" % selected["grace_min"]) if selected["grace_min"] else "")})
+    if override is not None:               # a rejected save: show what the person typed, not what is stored
+        ed.update({"retry": True,
+                   "name": override.get("name", ""),
+                   "days": sorted({int(d) for d in override.getlist("days") if d.isdigit()}),
+                   "start": override.get("start_time", ed["start"]), "end": override.get("end_time", ed["end"]),
+                   "overnight": override.get("overnight") == "1", "grace": override.get("grace_min", 0),
+                   "cats": {int(x) for x in override.getlist("category_ids") if x.isdigit()},
+                   "prices": {int(k[6:]): v for k, v in override.items() if k.startswith("price_") and k[6:].isdigit()}})
+    cats = [{"id": c["id"], "name": c["name"]} for c in categories]
+    if any(p["category_id"] is None for p in products):
+        cats.append({"id": 0, "name": "Other"})
+    return render_template("scheduled_pricing.html", rows=rows, ticks=ticks, ed=ed, cats=cats, products=products,
+                           day_names=_DAY_NAMES, live=bool(live), ends_txt=ends_txt, is_new=selected is None,
+                           deals=rules, now_txt=now_.strftime("%a %H:%M"))
+
+@app.route("/admin/scheduled-pricing/save", methods=["POST"])
+@admin_required
+def admin_scheduled_pricing_save():
+    f = request.form
+    rid = f.get("deal_id", type=int)
+    name = (f.get("name", "").strip() or "Happy Hour")[:40]
+    days = sorted({int(d) for d in f.getlist("days") if d.isdigit() and 0 <= int(d) <= 6})
+    start, end = _hhmm_valid(f.get("start_time")), _hhmm_valid(f.get("end_time"))
+    overnight = f.get("overnight") == "1"
+    try:
+        grace = int(f.get("grace_min") or 0)
+    except ValueError:
+        grace = -1
+    cat_ids = sorted({int(x) for x in f.getlist("category_ids") if x.isdigit()})
+    conn = db.get_db()
+    err = None
+    prices = {}
+    if rid is not None and not conn.execute("SELECT 1 FROM price_rules WHERE id = ?", (rid,)).fetchone():
+        err = "That deal no longer exists."
+    elif not days:
+        err = "Pick at least one day."
+    elif not start or not end:
+        err = "Enter valid start and end times."
+    elif overnight and _hhmm_to_min(end) >= _hhmm_to_min(start):
+        err = "For a deal that ends the next day, “Until” must be earlier than “From” (e.g. 22:00 → 02:00)."
+    elif not overnight and _hhmm_to_min(start) >= _hhmm_to_min(end):
+        err = "“Until” must be later than “From”. For a deal that runs past midnight, tick “Ends the next day”."
+    elif not (0 <= grace <= 120):
+        err = "Last-call extra time must be between 0 and 120 minutes."
+    elif not cat_ids:
+        err = "Choose at least one category."
+    else:
+        valid = {c["id"] for c in conn.execute("SELECT id FROM categories")} | {0}
+        if not set(cat_ids) <= valid:
+            err = "Unknown category."
+    if err is None:
+        for p in conn.execute("SELECT * FROM products WHERE active = 1"):
+            if (p["category_id"] or 0) not in cat_ids:
+                continue
+            raw = (f.get("price_%d" % p["id"]) or "").strip().replace(",", ".")
+            if raw == "":
+                continue
+            try:
+                v = round(float(raw), 2)
+            except ValueError:
+                err = "“%s” is not a valid price for %s." % (raw, p["name"])
+                break
+            if v < 0:
+                err = "A happy price can't be negative (%s)." % p["name"]
+                break
+            if v < p["price"] - 0.004:          # a price at or above the regular price = no deal on that drink
+                prices[p["id"]] = v
+        if err is None and not prices:
+            err = "Set a happy price lower than the regular price for at least one drink."
+    if err:
+        conn.close()
+        flash(err, "error")
+        return _scheduled_pricing_page(rid, rid is None, override=f)      # same page, form still filled in
+    scope_id = ",".join(str(i) for i in cat_ids)
+    dayscsv = ",".join(str(d) for d in days)
+    if rid is None:
+        cur = conn.execute(
+            "INSERT INTO price_rules (name, days, start_time, end_time, scope_id, grace_min, active) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1)", (name, dayscsv, start, end, scope_id, grace))
+        rid = cur.lastrowid
+    else:
+        conn.execute(
+            "UPDATE price_rules SET name = ?, days = ?, start_time = ?, end_time = ?, scope_id = ?, "
+            "grace_min = ?, paused_until = NULL WHERE id = ?", (name, dayscsv, start, end, scope_id, grace, rid))
+        conn.execute("DELETE FROM price_rule_items WHERE rule_id = ?", (rid,))
+    conn.executemany("INSERT INTO price_rule_items (rule_id, product_id, price) VALUES (?, ?, ?)",
+                     [(rid, pid, v) for pid, v in prices.items()])
+    db.log_audit(conn, session.get("username"), "scheduled_pricing_save",
+                 detail="%s %s-%s%s, %d drink price(s)" % (name, start, end, " (next day)" if overnight else "", len(prices)))
+    conn.commit()
+    conn.close()
+    flash("Deal saved.", "success")
+    return redirect(url_for("admin_scheduled_pricing", deal=rid))
+
+@app.route("/admin/scheduled-pricing/<int:rule_id>/times", methods=["POST"])
+@admin_required
+def admin_scheduled_pricing_times(rule_id):
+    """Drag-to-resize on the timeline: change a deal's start/end only (prices untouched)."""
+    start, end = _hhmm_valid(request.form.get("start_time")), request.form.get("end_time", "").strip()
+    end = "23:59" if end == "24:00" else _hhmm_valid(end)
+    conn = db.get_db()
+    r = conn.execute("SELECT * FROM price_rules WHERE id = ?", (rule_id,)).fetchone()
+    msg = None
+    if not r:
+        msg = "That deal no longer exists."
+    elif not start or not end:
+        msg = "Invalid time."
+    else:
+        was_night = _hhmm_to_min(r["end_time"]) < _hhmm_to_min(r["start_time"])
+        s_, e_ = _hhmm_to_min(start), _hhmm_to_min(end)
+        if s_ == e_ or (e_ < s_) != was_night:
+            msg = ("An overnight deal must keep ending before it starts." if was_night
+                   else "“Until” must stay later than “From”. Tick “Ends the next day” in Name & times for a deal past midnight.")
+    if msg:
+        conn.close()
+        return jsonify({"error": msg}), 400
+    conn.execute("UPDATE price_rules SET start_time = ?, end_time = ?, paused_until = NULL WHERE id = ?",
+                 (start, end, rule_id))
+    db.log_audit(conn, session.get("username"), "scheduled_pricing_times",
+                 detail="%s %s-%s (was %s-%s)" % (r["name"], start, end, r["start_time"], r["end_time"]))
+    conn.commit()
+    r2 = dict(r); r2["start_time"], r2["end_time"] = start, end
+    days = sorted(int(x) for x in str(r["days"]).split(",") if x.strip() != "")
+    conn.close()
+    return jsonify({"ok": True, "start": start, "end": end,
+                    "summary": "%s · %s%s" % (_days_txt(days), _when_txt(r2),
+                                              (" · last call +%d min" % r["grace_min"]) if r["grace_min"] else "")})
+
+@app.route("/admin/scheduled-pricing/<int:rule_id>/toggle", methods=["POST"])
+@admin_required
+def admin_scheduled_pricing_toggle(rule_id):
+    conn = db.get_db()
+    r = conn.execute("SELECT * FROM price_rules WHERE id = ?", (rule_id,)).fetchone()
+    if r:
+        conn.execute("UPDATE price_rules SET active = ? WHERE id = ?", (0 if r["active"] else 1, rule_id))
+        db.log_audit(conn, session.get("username"), "scheduled_pricing_toggle",
+                     detail="%s -> %s" % (r["name"], "off" if r["active"] else "on"))
+        conn.commit()
+    conn.close()
+    return redirect(url_for("admin_scheduled_pricing", deal=rule_id))
+
+@app.route("/admin/scheduled-pricing/end-early", methods=["POST"])
+@admin_required
+def admin_scheduled_pricing_end_early():
+    """Stop every deal that is running right now; each one comes back at its next scheduled window."""
+    conn = db.get_db()
+    now_ = _now()
+    ended = []
+    for r in _load_rules(conn):
+        if rule_matches(r, now_):
+            until = window_close(r, now_).strftime("%Y-%m-%d %H:%M")
+            conn.execute("UPDATE price_rules SET paused_until = ? WHERE id = ?", (until, r["id"]))
+            ended.append(r["name"])
+    if ended:
+        db.log_audit(conn, session.get("username"), "scheduled_pricing_end_early", detail=", ".join(ended))
+        conn.commit()
+    conn.close()
+    flash(("Ended early: %s. It starts again at its next scheduled time." % ", ".join(ended))
+          if ended else "No deal is running right now.", "success" if ended else "error")
+    return redirect(request.referrer or url_for("admin_scheduled_pricing"))
+
+@app.route("/admin/scheduled-pricing/<int:rule_id>/resume", methods=["POST"])
+@admin_required
+def admin_scheduled_pricing_resume(rule_id):
+    conn = db.get_db()
+    r = conn.execute("SELECT * FROM price_rules WHERE id = ?", (rule_id,)).fetchone()
+    if r:
+        conn.execute("UPDATE price_rules SET paused_until = NULL WHERE id = ?", (rule_id,))
+        db.log_audit(conn, session.get("username"), "scheduled_pricing_resume", detail=r["name"])
+        conn.commit()
+    conn.close()
+    return redirect(url_for("admin_scheduled_pricing", deal=rule_id))
+
+@app.route("/admin/scheduled-pricing/<int:rule_id>/delete", methods=["POST"])
+@admin_required
+def admin_scheduled_pricing_delete(rule_id):
+    conn = db.get_db()
+    r = conn.execute("SELECT * FROM price_rules WHERE id = ?", (rule_id,)).fetchone()
+    if r:
+        conn.execute("DELETE FROM price_rules WHERE id = ?", (rule_id,))
+        db.log_audit(conn, session.get("username"), "scheduled_pricing_delete", detail=r["name"])
+        conn.commit()
+    conn.close()
+    flash("Deal deleted.", "success")
+    return redirect(url_for("admin_scheduled_pricing"))
+
 # ---- Saved card names (names on file) ----
 
 @app.route("/api/card-names", methods=["GET"])
@@ -1946,6 +2395,8 @@ def print_receipt(order_id):
             mods = json.loads(it["modifiers_json"] or "[]")
             for m in mods:
                 p.text(f"   + {m['name']}\n")
+            if "deal_name" in it.keys() and it["deal_name"]:
+                p.text(f"   * {it['deal_name']}\n")
 
         p.text("-" * 32 + "\n")
         subtotal = order["total"] - (order["tip"] or 0) + (order["discount"] or 0)
