@@ -22,28 +22,28 @@
   </div>
   <nav class="topnav">
     {% if session.get('role') == 'admin' %}
-    <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if request.endpoint == 'admin_dashboard' }}">Dashboard</a>
+    <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if request.endpoint == 'admin_dashboard' }}"><span class="ni">🏠</span>Dashboard</a>
     {% endif %}
-    <a href="{{ url_for('pos') }}" class="{{ 'active' if request.endpoint == 'pos' }}">Register</a>
-    <a href="{{ url_for('history') }}" class="{{ 'active' if request.endpoint in ['history','order_detail'] }}">History</a>
-    <a href="{{ url_for('shifts_list') }}" class="{{ 'active' if request.endpoint in ['shifts_list','shift_report'] }}">Shifts</a>
+    <a href="{{ url_for('pos') }}" class="{{ 'active' if request.endpoint == 'pos' }}"><span class="ni">🛒</span>Register</a>
+    <a href="{{ url_for('history') }}" class="{{ 'active' if request.endpoint in ['history','order_detail'] }}"><span class="ni">📜</span>History</a>
+    <a href="{{ url_for('shifts_list') }}" class="{{ 'active' if request.endpoint in ['shifts_list','shift_report'] }}"><span class="ni">🕒</span>Shifts</a>
     {% if session.get('role') == 'admin' %}
     <a href="{{ url_for('alerts_page') }}" class="{{ 'active' if request.endpoint == 'alerts_page' }}">
-      Alerts{% if unresolved_alerts %} <span class="alert-badge">{{ unresolved_alerts }}</span>{% endif %}
+      <span class="ni">🔔</span>Alerts{% if unresolved_alerts %} <span class="alert-badge">{{ unresolved_alerts }}</span>{% endif %}
     </a>
-    <a href="{{ url_for('admin_products') }}" class="{{ 'active' if request.endpoint == 'admin_products' }}">Products</a>
-    <a href="{{ url_for('admin_users') }}" class="{{ 'active' if request.endpoint == 'admin_users' }}">Users</a>
+    <a href="{{ url_for('admin_products') }}" class="{{ 'active' if request.endpoint == 'admin_products' }}"><span class="ni">🍺</span>Products</a>
+    <a href="{{ url_for('admin_users') }}" class="{{ 'active' if request.endpoint == 'admin_users' }}"><span class="ni">👥</span>Users</a>
     <!-- Settings dropdown -->
     <div class="nav-dropdown">
-      <button class="nav-dropdown-btn {{ 'active' if request.endpoint in ['admin_card_reader','admin_card_charges','admin_scheduled_pricing','admin_receipt_printer','admin_receipt_settings','admin_tax','admin_audit_log'] }}">Settings ▾</button>
+      <button class="nav-dropdown-btn {{ 'active' if request.endpoint in ['admin_card_reader','admin_card_charges','admin_scheduled_pricing','admin_receipt_printer','admin_receipt_settings','admin_tax','admin_audit_log'] }}"><span class="ni">⚙️</span>Settings ▾</button>
       <div class="nav-dropdown-menu">
-        <a href="{{ url_for('admin_card_reader') }}">Card Reader <span style="font-size:10px;opacity:0.6;">(Beta)</span></a>
-        <a href="{{ url_for('admin_card_charges') }}">Card Charges</a>
-        <a href="{{ url_for('admin_receipt_printer') }}">Receipt Printer</a>
-        <a href="{{ url_for('admin_receipt_settings') }}">Receipt Designer</a>
-        <a href="{{ url_for('admin_tax') }}">Tax Settings</a>
-        <a href="{{ url_for('admin_scheduled_pricing') }}">Scheduled Pricing</a>
-        <a href="{{ url_for('admin_audit_log') }}">Audit Log</a>
+        <a href="{{ url_for('admin_card_reader') }}"><span class="ni">💳</span>Card Reader <span style="font-size:10px;opacity:0.6;">(Beta)</span></a>
+        <a href="{{ url_for('admin_card_charges') }}"><span class="ni">🧾</span>Card Charges</a>
+        <a href="{{ url_for('admin_receipt_printer') }}"><span class="ni">🖨️</span>Receipt Printer</a>
+        <a href="{{ url_for('admin_receipt_settings') }}"><span class="ni">🎨</span>Receipt Designer</a>
+        <a href="{{ url_for('admin_tax') }}"><span class="ni">💰</span>Tax Settings</a>
+        <a href="{{ url_for('admin_scheduled_pricing') }}"><span class="ni">🏷️</span>Scheduled Pricing</a>
+        <a href="{{ url_for('admin_audit_log') }}"><span class="ni">🔍</span>Audit Log</a>
       </div>
     </div>
     {% endif %}

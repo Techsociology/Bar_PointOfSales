@@ -70,12 +70,16 @@ a { color: var(--amber); text-decoration: none; }
 .topnav { display: flex; gap: 4px; flex: 1; }
 .topnav a {
   color: var(--text-dim);
-  padding: 8px 14px;
+  padding: 8px 11px;
   border-radius: 8px;
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.3px;
 }
+/* // emoji in the menus: a fixed-height box so the emoji font can't push the text around // */
+.ni { display: inline-block; line-height: 1; margin-right: 5px; vertical-align: -0.12em; }
+.topnav a, .nav-dropdown-btn { white-space: nowrap; }
+@media (max-width: 1300px) { .topnav .ni { display: none; } }   /* narrow window: text only, as before */
 .topnav a:hover { color: var(--text); background: rgba(255,255,255,0.04); }
 .topnav a.active { color: var(--amber); background: var(--amber-glow); }
 
