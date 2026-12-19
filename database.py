@@ -2,7 +2,6 @@ import sqlite3
 import os
 import sys
 from datetime import datetime
-from werkzeug.security import generate_password_hash
 
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.join(
@@ -266,15 +265,8 @@ def init_db():
 
     conn.commit()
 
-    # Seed default admin user
-    c.execute("SELECT COUNT(*) as cnt FROM users")
-    if c.fetchone()["cnt"] == 0:
-        c.execute(
-            "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-            ("admin", generate_password_hash("admin123"), "admin"),
-        )
-        conn.commit()
-
+    # No default admin user is seeded any more: an empty users table sends the
+    # next visitor to /setup, where they create the real owner account.
     if first_run:
         seed_sample_data(conn)
 

@@ -771,3 +771,8 @@ input:focus, select:focus { outline: none; border-color: var(--amber); }
 .sub-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
 .sub-tabs a { padding: 6px 14px; border-radius: 99px; border: 1px solid var(--wood-line); color: var(--text-dim); text-decoration: none; font-weight: 600; font-size: 13px; }
 .sub-tabs a.on { background: var(--amber-glow); border-color: var(--amber); color: var(--amber); }
+
+/* // first-run welcome screen // */
+.setup-icon { width: 56px; height: 56px; margin: 0 auto 14px; border-radius: 16px; background: var(--amber-glow);
+              display: flex; align-items: center; justify-content: center; font-size: 28px; }
+.login-card h1.setup-welcome { letter-spacing: 0; font-size: 22px; font-weight: 700; color: var(--amber); margin: 0 0 4px; }

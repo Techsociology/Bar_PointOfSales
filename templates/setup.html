@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Create owner account — Bar POS{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="setup-icon">🍺</div>
+    <h1 class="setup-welcome">Welcome to Bar POS</h1>
+    <p class="login-sub">Create the owner account to get started</p>
+    <form method="post" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Username
+        <input type="text" name="username" autocomplete="username" required autofocus>
+      </label>
+      <label>Password
+        <input type="password" name="password" autocomplete="new-password" required>
+      </label>
+      <label>Confirm password
+        <input type="password" name="confirm_password" autocomplete="new-password" required>
+      </label>
+      <button type="submit" class="btn btn-amber btn-block">Create owner account</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

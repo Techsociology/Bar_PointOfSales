@@ -8,6 +8,7 @@ Starts Waitress (production WSGI server) on port 5000,
 opens the browser automatically, and keeps the window
 open with a readable error message if anything goes wrong.
 """
+import argparse
 import os
 import sys
 import socket
@@ -16,7 +17,13 @@ import time
 import webbrowser
 
 
-PORT = int(os.environ.get("PORT", 5000))
+_ap = argparse.ArgumentParser(description="Bar POS launcher")
+_ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 5000)),
+                  help="port to listen on (default: $PORT or 5000)")
+_ap.add_argument("--no-browser", action="store_true",
+                  help="don't open a browser tab on startup")
+_args, _ = _ap.parse_known_args()
+PORT = _args.port
 
 
 def open_browser():
@@ -60,7 +67,8 @@ if __name__ == "__main__":
         sys.exit(1)
 
     try:
-        threading.Thread(target=open_browser, daemon=True).start()
+        if not _args.no_browser:
+            threading.Thread(target=open_browser, daemon=True).start()
         print("=" * 60)
         print("  Bar POS is running.")
         print(f"  This computer:      http://127.0.0.1:{PORT}")

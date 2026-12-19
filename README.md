@@ -69,17 +69,20 @@ tablet, or laptop on the same WiFi. No cloud subscription, no monthly fees.
 > with a silent background interpreter that closes immediately. Always run from a
 > terminal: open CMD or PowerShell in the project folder and type `py app.py`.
 
-**Default login:** `admin` / `admin123` — change this immediately after first login.
+**First run:** no default login — the app opens straight to a "create owner account" screen, where you pick the username and password for the first admin. First-time setup only works from the computer running Bar POS (`localhost`), so nobody else on the network can claim the owner account first. For a headless server, set `ALLOW_REMOTE_SETUP=1` for the first run, create the account, then remove it. Databases created by older versions keep their existing accounts.
 
 On first run the app creates `instance/bar_pos.db` with sample products. Admins are taken straight to the Dashboard; staff land on the Register.
 
 ### Change the port
 
 ```bash
+py app.py --port 8080           # any OS, or:
 set PORT=8080 && py app.py      # Windows CMD
 $env:PORT=8080; py app.py       # Windows PowerShell
 PORT=8080 python app.py         # Mac / Linux
 ```
+
+`--no-browser` skips opening a browser tab on startup (useful on a headless server). Both flags work the same way on `launcher.py` / the compiled exe.
 
 ---
 

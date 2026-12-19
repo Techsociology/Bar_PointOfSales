@@ -294,6 +294,66 @@ def inject_globals():
 
 # -------------------------------------------------------------------- auth --
 
+@app.before_request
+def _require_setup():
+    # // first run: no users yet, so everything but /setup and static files goes there //
+    if request.endpoint in ("setup", "static") or request.endpoint is None:
+        return None
+    conn = db.get_db()
+    has_user = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+    conn.close()
+    if not has_user:
+        return redirect(url_for("setup"))
+
+def _setup_blocked_remote():
+    # // claiming the owner account is restricted to the machine running the app, //
+    # // so nobody else on the network can race the real owner to /setup first //
+    local = request.remote_addr in ("127.0.0.1", "::1")
+    return not local and os.environ.get("ALLOW_REMOTE_SETUP") != "1"
+
+@app.route("/setup", methods=["GET", "POST"])
+def setup():
+    conn = db.get_db()
+    has_user = conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+    if has_user:
+        conn.close()
+        return redirect(url_for("login"))
+    if _setup_blocked_remote():
+        conn.close()
+        return (
+            "First-time setup only works from the computer running Bar POS (localhost), "
+            "so nobody else on the network can claim the owner account first. For a "
+            "headless server, set ALLOW_REMOTE_SETUP=1 for the first run, create the "
+            "account, then remove it.",
+            403,
+        )
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        confirm  = request.form.get("confirm_password", "")
+        if not username:
+            flash("Choose a username.", "error")
+        elif len(password) < 4:
+            flash("Password must be at least 4 characters.", "error")
+        elif password != confirm:
+            flash("Passwords do not match.", "error")
+        else:
+            c = conn.execute(
+                "INSERT INTO users (username, password_hash, role) VALUES (?, ?, 'admin')",
+                (username, generate_password_hash(password)),
+            )
+            conn.commit()
+            session["user_id"]  = c.lastrowid
+            session["username"] = username
+            session["role"]     = "admin"
+            db.log_audit(conn, username, "owner_account_created", username, "")
+            conn.commit()
+            conn.close()
+            flash("Owner account created.", "success")
+            return redirect(url_for("admin_dashboard"))
+    conn.close()
+    return render_template("setup.html")
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -2797,12 +2857,19 @@ def api_ticket_color(ticket_id):
 
 
 if __name__ == "__main__":
+    import argparse
     import socket
     import threading
     import time
     import webbrowser
 
-    port = int(os.environ.get("PORT", 5000))
+    _ap = argparse.ArgumentParser(description="Bar POS")
+    _ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 5000)),
+                      help="port to listen on (default: $PORT or 5000)")
+    _ap.add_argument("--no-browser", action="store_true",
+                      help="don't open a browser tab on startup")
+    _args = _ap.parse_args()
+    port = _args.port
 
     def local_ip():
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2818,6 +2885,9 @@ if __name__ == "__main__":
         time.sleep(1.5)
         webbrowser.open(f"http://127.0.0.1:{port}")
 
+    if not _args.no_browser:
+        threading.Thread(target=open_browser, daemon=True).start()
+
     try:
         from waitress import serve
     except ImportError:
@@ -2827,7 +2897,6 @@ if __name__ == "__main__":
         app.run(host="0.0.0.0", port=port, debug=False)
         input("Press Enter to close...")
     else:
-        threading.Thread(target=open_browser, daemon=True).start()
         print("=" * 60)
         print("  Bar POS is running.")
         print(f"  This computer:      http://127.0.0.1:{port}")
