@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Receipt Printer — Bar POS{% endblock %}
 {% block content %}
+<div class="sub-tabs"><a href="{{ url_for('admin_receipt_printer') }}" class="on">Printer</a><a href="{{ url_for('admin_receipt_settings') }}" class="">Designer</a></div>
 <div class="panel narrow">
   <div class="panel-head">
     <h2>Receipt Printer</h2>

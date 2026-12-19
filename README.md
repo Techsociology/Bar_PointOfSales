@@ -95,7 +95,7 @@ PORT=8080 python app.py         # Mac / Linux
 
 ## Tax configuration
 
-Go to **Admin → Settings → Tax Settings** and enter your local rate as a percentage (e.g. `8.5` for 8.5%).
+Go to **Settings → Tax Settings** and enter your local rate as a percentage (e.g. `8.5` for 8.5%).
 
 Tax is calculated on the post-discount subtotal and is stored per-order. Existing orders are not affected when you change the rate. To disable tax entirely, set the rate to `0`.
 
@@ -144,7 +144,7 @@ Both are accessible from the order detail page.
 
 ## Receipt customisation
 
-Go to **Admin → Settings → Receipt Designer** to configure what appears on every printed receipt:
+Go to **Settings → Receipts → Designer** to configure what appears on every printed receipt:
 
 - **Venue name** — printed large at the top (replaces the default "THE BAR")
 - **Address** and **phone** — printed below the name if set
@@ -160,7 +160,7 @@ Changes take effect immediately on the next print job.
 The app supports ESC/POS thermal printers (the kind used in bars and cafés).
 `python-escpos` is included in `requirements.txt`. A **Print (Browser)** fallback is always available from the order detail page.
 
-Go to **Admin → Settings → Receipt Printer** to configure:
+Go to **Settings → Receipts → Printer** to configure:
 
 - **Network** — printer connected over WiFi/Ethernet (enter IP and port, default 9100)
 - **USB (auto)** — printer on `/dev/usb/lp0` (Linux/Mac plug-and-play)
@@ -299,7 +299,7 @@ Stripe Terminal reader.
 2. Go to **Developers → API keys** → copy your secret key (`sk_test_...` for
    testing, `sk_live_...` for real payments). Prefer a **restricted key** (`rk_...`)
    limited to PaymentIntents and Terminal over the full secret key.
-3. In the POS: **Admin → Settings → Card Reader (Beta)** → select Stripe Terminal → paste
+3. In the POS: **Settings → Card Reader (Beta)** → select Stripe Terminal → paste
    the key and your Reader ID (`tmr_...`) → Save
 4. The Card button on the register shows 💳 when a reader is active — tap
    **Card** → **Charge** to send the charge to the physical reader
@@ -316,7 +316,7 @@ customer pays, then saves the order as a card sale.
    access token (Sandbox or Production).
 2. Pair your Terminal with a device code (`POST /v2/devices/codes`, product type
    `TERMINAL_API`). Once paired, the code's `device_id` is your **Device ID**.
-3. In the POS: **Admin → Card Reader** → Square Terminal → paste token + Device ID,
+3. In the POS: **Settings → Card Reader** → Square Terminal → paste token + Device ID,
    pick Sandbox or Production, tick *Enable*, save.
 
 > **Testing without hardware:** choose *Sandbox* and use Square's test device IDs
@@ -367,7 +367,7 @@ stored in `bar_pos.db`.
 - All form submissions are protected by CSRF tokens (Flask-WTF)
 - Passwords are hashed using Werkzeug's `generate_password_hash` — never stored in plaintext
 - No raw card numbers are stored — Stripe and Square SDKs handle tokenisation
-- Every void, refund, and sensitive setting change is written to the **Audit Log** (`Admin → Settings → Audit Log`) with actor, timestamp, and detail
+- Every void, refund, and sensitive setting change is written to the **Audit Log** (`Settings → Audit Log`) with actor, timestamp, and detail
 - The Flask secret key is auto-generated on first run and stored in `instance/secret.txt` — keep it safe
 
 ---
@@ -397,6 +397,7 @@ templates/
   alerts.html             Admin alerts panel
   products.html           Product/category/modifier management
   users.html              User management
+  settings.html           Settings hub (buttons to every settings page)
   card_reader.html        Card reader settings
   receipt_printer.html    Thermal printer settings
   receipt_settings.html   Receipt designer

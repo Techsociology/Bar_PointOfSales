@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Settings — Bar POS{% endblock %}
+{% block content %}
+<div class="panel-head" style="margin-bottom:6px;"><h2>Settings</h2></div>
+<p style="color:var(--text-dim);font-size:13px;margin:0 0 18px;">
+  {% if session.get('role') == 'admin' %}Set up the app, or manage your account.{% else %}Manage your account.{% endif %}
+</p>
+
+{% macro card(icon, title, sub, endpoint) %}
+<a class="set-card" href="{{ url_for(endpoint) }}"><span class="ic">{{ icon }}</span><div><b>{{ title }}</b><small>{{ sub }}</small></div><span class="go">&rsaquo;</span></a>
+{% endmacro %}
+
+{% if session.get('role') == 'admin' %}
+<div class="set-group"><h3>Payments</h3><div class="set-grid">
+  {{ card("💳", "Card Reader", "Beta · " ~ info.reader_type ~ (" · on" if info.reader_on else " · off"), "admin_card_reader") }}
+  {{ card("🧾", "Card Charges", (info.unmatched ~ " charge(s) without an order") if info.unmatched else "No charges without an order", "admin_card_charges") }}
+</div></div>
+<div class="set-group"><h3>Receipts</h3><div class="set-grid">
+  {{ card("🖨️", "Receipts", "Printer and designer", "admin_receipt_printer") }}
+</div></div>
+<div class="set-group"><h3>Menu &amp; pricing</h3><div class="set-grid">
+  {{ card("🍺", "Products", info.products ~ " active products", "admin_products") }}
+  {{ card("🏷️", "Scheduled Pricing", (info.deals_live ~ " live now") if info.deals_live else (info.deals ~ " deal(s)" if info.deals else "No deals yet"), "admin_scheduled_pricing") }}
+  {{ card("💰", "Tax Settings", info.tax ~ "%", "admin_tax") }}
+</div></div>
+<div class="set-group"><h3>Admin</h3><div class="set-grid">
+  {{ card("👥", "Users", info.users ~ " user(s)", "admin_users") }}
+  {{ card("🔍", "Audit Log", "Who changed what", "admin_audit_log") }}
+</div></div>
+{% endif %}
+<div class="set-group"><h3>Account</h3><div class="set-grid">
+  {{ card("🔑", "Change Password", session.get('username'), "change_password") }}
+</div></div>
+{% endblock %}

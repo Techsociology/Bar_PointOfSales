@@ -323,6 +323,38 @@ def logout():
     session.clear()
     return redirect(url_for("login"))
 
+SETTINGS_PAGES = ["settings_hub", "change_password", "admin_card_reader", "admin_card_charges",
+                  "admin_receipt_printer", "admin_receipt_settings", "admin_tax", "admin_scheduled_pricing",
+                  "admin_audit_log", "admin_products", "admin_users"]
+
+@app.context_processor
+def _settings_pages():
+    return {"settings_pages": SETTINGS_PAGES}
+
+# ---- Settings hub: one page of buttons; admins see everything, staff only their account ----
+
+@app.route("/settings")
+@login_required
+def settings_hub():
+    info = {}
+    if session.get("role") == "admin":
+        conn = db.get_db()
+        now_ = _now()
+        rules = _load_rules(conn, only_active=False)
+        live = [r for r in rules if r["active"] and rule_matches(r, now_)]
+        info = {
+            "reader_on": db.get_setting(conn, "card_reader_enabled", "0") == "1",
+            "reader_type": db.get_setting(conn, "card_reader_type", "stripe").capitalize(),
+            "unmatched": conn.execute(
+                "SELECT COUNT(*) FROM card_charges WHERE status = 'COMPLETED' AND order_id IS NULL").fetchone()[0],
+            "products": conn.execute("SELECT COUNT(*) FROM products WHERE active = 1").fetchone()[0],
+            "deals": len(rules), "deals_live": len(live),
+            "tax": db.get_setting(conn, "tax_rate", "0") or "0",
+            "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+        }
+        conn.close()
+    return render_template("settings.html", info=info)
+
 @app.route("/change-password", methods=["GET", "POST"])
 @login_required
 def change_password():
