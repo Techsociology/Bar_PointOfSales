@@ -3007,6 +3007,20 @@ if __name__ == "__main__":
     if not _args.no_browser:
         threading.Thread(target=open_browser, daemon=True).start()
 
+    if not getattr(sys, "frozen", False):
+        # // python app.py: Flask debug on, so errors and every request print in this window. //
+        # // use_debugger=False keeps Werkzeug's browser debugger (it can run code) off the network. //
+        import traceback
+        try:
+            app.run(host="0.0.0.0", port=port, debug=True, use_reloader=False, use_debugger=False)
+        except OSError as e:
+            print(f"\nERROR: {e}")
+            input("\nPress Enter to close...")
+        except Exception:
+            traceback.print_exc()
+            input("\nPress Enter to close...")
+        sys.exit(0)
+
     try:
         from waitress import serve
     except ImportError:
