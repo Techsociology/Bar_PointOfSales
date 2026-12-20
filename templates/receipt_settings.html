@@ -2,66 +2,201 @@
 {% block title %}Receipt Settings — Bar POS{% endblock %}
 {% block content %}
 <div class="sub-tabs"><a href="{{ url_for('admin_receipt_printer') }}" class="">Printer</a><a href="{{ url_for('admin_receipt_settings') }}" class="on">Designer</a></div>
-<div class="panel narrow">
+<div class="panel" style="max-width:1000px;">
   <div class="panel-head"><h2>Receipt Designer</h2></div>
   <p style="color:var(--text-dim);font-size:13px;margin-top:0;">
-    Customize what appears on printed thermal receipts.
+    Drag blocks to reorder them on the printed receipt, tick to show or hide. The preview updates as you change things.
   </p>
 
-  <form method="post" class="stack" style="max-width:440px;">
+  <form method="post" id="receiptForm" class="receipt-designer">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="blocks_json" id="blocksJson">
 
-    <label>Bar / Venue Name
-      <input type="text" name="bar_name" maxlength="40"
-             value="{{ settings.bar_name }}" placeholder="THE BAR">
-      <span style="font-size:11px;color:var(--text-dim);">Printed large at the top of every receipt.</span>
-    </label>
+    <div class="rd-fields stack">
+      <label>Bar / Venue Name
+        <input type="text" name="bar_name" maxlength="40" data-live
+               value="{{ settings.bar_name }}" placeholder="THE BAR">
+        <span style="font-size:11px;color:var(--text-dim);">Printed large at the top of every receipt.</span>
+      </label>
+      <label>Address (optional)
+        <input type="text" name="address" maxlength="80" data-live
+               value="{{ settings.address }}" placeholder="123 Main St, City">
+      </label>
+      <label>Phone (optional)
+        <input type="text" name="phone" maxlength="30" data-live
+               value="{{ settings.phone }}" placeholder="+1 555-000-0000">
+      </label>
+      <label>Custom notes
+        <textarea name="notes" maxlength="200" rows="2" data-live
+                  placeholder="e.g. Thanks for visiting The Bar">{{ settings.notes }}</textarea>
+        <span style="font-size:11px;color:var(--text-dim);">Printed on every receipt where the "Custom notes" block is shown.</span>
+      </label>
+      <label>Footer message
+        <input type="text" name="footer" maxlength="120" data-live
+               value="{{ settings.footer }}" placeholder="Thank you!">
+      </label>
+      <label style="flex-direction:row;align-items:center;gap:10px;font-size:14px;">
+        <input type="checkbox" name="show_tax" data-live {% if settings.show_tax %}checked{% endif %}
+               style="width:18px;height:18px;accent-color:var(--amber);">
+        Show tax line on receipt (if tax &gt; 0)
+      </label>
 
-    <label>Address (optional)
-      <input type="text" name="address" maxlength="80"
-             value="{{ settings.address }}" placeholder="123 Main St, City">
-    </label>
+      <h3 class="rd-title">Block order &amp; visibility</h3>
+      <div class="rd-blocks" id="blockList">
+        {% for b in blocks %}
+        <div class="rd-block{% if not b.visible %} off{% endif %}" draggable="true" data-type="{{ b.type }}">
+          <span class="rd-grip">&#8942;</span>
+          <span class="rd-label">{{ labels[b.type] }}</span>
+          <input type="checkbox" class="rd-toggle" {% if b.visible %}checked{% endif %} aria-label="Show {{ labels[b.type] }}">
+        </div>
+        {% endfor %}
+      </div>
 
-    <label>Phone (optional)
-      <input type="text" name="phone" maxlength="30"
-             value="{{ settings.phone }}" placeholder="+1 555-000-0000">
-    </label>
+      <button type="submit" class="btn btn-amber">Save Receipt Settings</button>
+    </div>
 
-    <label>Footer message
-      <input type="text" name="footer" maxlength="120"
-             value="{{ settings.footer }}" placeholder="Thank you!">
-      <span style="font-size:11px;color:var(--text-dim);">Appears at the bottom of every receipt.</span>
-    </label>
-
-    <label style="flex-direction:row;align-items:center;gap:10px;font-size:14px;">
-      <input type="checkbox" name="show_tax" {% if settings.show_tax %}checked{% endif %}
-             style="width:18px;height:18px;accent-color:var(--amber);">
-      Show tax line on receipt (if tax &gt; 0)
-    </label>
-
-    <button type="submit" class="btn btn-amber">Save Receipt Settings</button>
+    <div class="rd-preview-wrap">
+      <h3 class="rd-title">Preview (80mm, 32 columns)</h3>
+      <div class="rd-preview" id="preview"></div>
+    </div>
   </form>
-
-  <div style="margin-top:24px;">
-    <h3 style="font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--text-dim);margin-bottom:10px;">Preview</h3>
-    <div style="font-family:monospace;background:var(--bg-panel-2);border-radius:8px;padding:16px;font-size:13px;white-space:pre;line-height:1.6;max-width:340px;">{{ settings.bar_name or 'THE BAR' }}
-{% if settings.address %}{{ settings.address }}
-{% endif %}{% if settings.phone %}{{ settings.phone }}
-{% endif %}--------------------------------
-Order #42   2026-07-10 21:00
-Server: bartender
---------------------------------
-2x Draft Beer            $10.00
-1x Mojito                 $8.00
---------------------------------
-Subtotal                 $18.00
-Discount                 -$0.00
-Tax                       $0.00
-Tip                       $2.00
-TOTAL                    $20.00
-Payment: cash
---------------------------------
-{{ settings.footer or 'Thank you!' }}</div>
-  </div>
 </div>
+
+<style>
+  .receipt-designer { display:grid; grid-template-columns: minmax(260px,1fr) minmax(260px,340px); gap:28px; align-items:start; }
+  @media (max-width: 760px) { .receipt-designer { grid-template-columns: 1fr; } }
+  .rd-title { font-size:12px; letter-spacing:1px; text-transform:uppercase; color:var(--text-dim); margin:10px 0 0; }
+  .rd-blocks { display:flex; flex-direction:column; gap:6px; }
+  .rd-block { display:flex; align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--wood-line);
+              border-radius:10px; background:var(--bg-panel-2); cursor:grab; user-select:none; }
+  .rd-block.off { opacity:.45; }
+  .rd-block.over { border-color:var(--amber); }
+  .rd-grip { color:var(--text-dim); font-size:16px; }
+  .rd-label { flex:1; font-size:14px; }
+  .rd-toggle { width:18px; height:18px; accent-color:var(--amber); margin:0; }
+  .rd-preview { font-family:"Courier New", Courier, monospace; background:#fff; color:#000; border:1px dashed #aaa;
+                border-radius:8px; padding:12px 10px; font-size:12px; line-height:1.5; width:100%; max-width:340px;
+                box-shadow:2px 2px 8px rgba(0,0,0,.12); }
+  .rd-preview .ln { white-space:pre; min-height:1.5em; }
+  .rd-preview .big { font-size:17px; }
+</style>
+
+<script>
+(function () {
+  const W = 32;
+  const SAMPLE = {{ sample|tojson }};
+  const form = document.getElementById('receiptForm');
+  const list = document.getElementById('blockList');
+  const preview = document.getElementById('preview');
+  const blocksInput = document.getElementById('blocksJson');
+
+  const val = n => (form.elements[n] ? form.elements[n].value.trim() : '');
+  const money = n => '$' + n.toFixed(2);
+  const pair = (label, amt) => {
+    const price = amt >= 0 ? money(amt) : '-' + money(-amt);
+    return label.padEnd(W - price.length, ' ') + price;
+  };
+  const center = s => ' '.repeat(Math.max(0, Math.floor((W - s.length) / 2))) + s;
+
+  function blockState() {
+    return [...list.querySelectorAll('.rd-block')].map(el => ({
+      type: el.dataset.type,
+      visible: el.querySelector('.rd-toggle').checked,
+    }));
+  }
+
+  function buildLines(blocks) {
+    const out = [];
+    const add = (text, o = {}) => out.push({ text, bold: !!o.bold, big: !!o.big, center: !!o.center });
+    const { items, discount, tax, tip, total, payment_method: pm, note, created_at, created_by, id } = SAMPLE;
+    const subtotal = total - tip - tax + discount;
+    const showTax = form.elements['show_tax'].checked;
+    const bar = val('bar_name') || 'THE BAR';
+    const address = val('address'), phone = val('phone'), notes = val('notes');
+    const footer = val('footer') || 'Thank you!';
+
+    blocks.filter(b => b.visible).forEach(b => {
+      switch (b.type) {
+        case 'header':
+          add(bar, { bold: true, big: true, center: true });
+          if (address) add(address, { center: true });
+          if (phone) add(phone, { center: true });
+          break;
+        case 'divider': add('-'.repeat(W)); break;
+        case 'order': add('Order #' + id); add(created_at); break;
+        case 'server': add('Server: ' + (created_by || 'unknown')); break;
+        case 'items':
+          items.forEach(it => {
+            const line = `${it.quantity}x ${it.product_name}`;
+            const price = money(it.line_total);
+            add(line + ' '.repeat(Math.max(1, W - line.length - price.length)) + price);
+            JSON.parse(it.modifiers_json || '[]').forEach(m => add('   + ' + m.name));
+            if (it.deal_name) add('   * ' + it.deal_name);
+          });
+          break;
+        case 'totals':
+          if (discount) { add(pair('Subtotal', subtotal)); add(pair('Discount', -discount)); }
+          if (showTax && tax) add(pair('Tax', tax));
+          if (tip) add(pair('Tip', tip));
+          add(pair('TOTAL', total), { bold: true });
+          break;
+        case 'payment': add('Payment: ' + pm); break;
+        case 'notes':
+          if (notes) add(notes, { center: true });
+          if (note) add('Note: ' + note);
+          break;
+        case 'footer': add(footer, { center: true, bold: true }); break;
+      }
+    });
+    return out;
+  }
+
+  function render() {
+    const blocks = blockState();
+    blocksInput.value = JSON.stringify(blocks);
+    preview.innerHTML = '';
+    buildLines(blocks).forEach(ln => {
+      const d = document.createElement('div');
+      d.className = 'ln' + (ln.big ? ' big' : '');
+      d.style.fontWeight = ln.bold ? '700' : '400';
+      d.textContent = ln.center ? center(ln.text) : ln.text;
+      preview.appendChild(d);
+    });
+  }
+
+  // drag to reorder
+  let dragging = null;
+  list.addEventListener('dragstart', e => { dragging = e.target.closest('.rd-block'); e.dataTransfer.effectAllowed = 'move'; });
+  list.addEventListener('dragover', e => {
+    e.preventDefault();
+    const over = e.target.closest('.rd-block');
+    list.querySelectorAll('.rd-block').forEach(el => el.classList.toggle('over', el === over && el !== dragging));
+  });
+  list.addEventListener('dragleave', e => { if (!list.contains(e.relatedTarget)) list.querySelectorAll('.rd-block').forEach(el => el.classList.remove('over')); });
+  list.addEventListener('drop', e => {
+    e.preventDefault();
+    const target = e.target.closest('.rd-block');
+    list.querySelectorAll('.rd-block').forEach(el => el.classList.remove('over'));
+    if (!dragging || !target || target === dragging) return;
+    const rows = [...list.querySelectorAll('.rd-block')];
+    const from = rows.indexOf(dragging), to = rows.indexOf(target);
+    list.insertBefore(dragging, from < to ? target.nextSibling : target);
+    render();
+  });
+  list.addEventListener('dragend', () => { dragging = null; list.querySelectorAll('.rd-block').forEach(el => el.classList.remove('over')); });
+
+  // toggles and live fields
+  list.addEventListener('change', e => {
+    if (e.target.classList.contains('rd-toggle')) {
+      e.target.closest('.rd-block').classList.toggle('off', !e.target.checked);
+      render();
+    }
+  });
+  form.querySelectorAll('[data-live]').forEach(el => el.addEventListener('input', render));
+  form.querySelectorAll('[data-live]').forEach(el => el.addEventListener('change', render));
+
+  form.addEventListener('submit', () => { blocksInput.value = JSON.stringify(blockState()); });
+  render();
+})();
+</script>
 {% endblock %}

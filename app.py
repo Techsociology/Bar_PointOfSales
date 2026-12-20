@@ -2536,6 +2536,113 @@ def api_card_names_save():
 
 # ---- Receipt printing ----
 
+RECEIPT_BLOCK_LABELS = {
+    "header":  "Venue name, address & phone",
+    "divider": "Divider line",
+    "order":   "Order number & date",
+    "server":  "Server",
+    "items":   "Items, modifiers & deals",
+    "totals":  "Subtotal, discount, tax, tip & total",
+    "payment": "Payment method",
+    "notes":   "Custom notes & order note",
+    "footer":  "Footer message",
+}
+RECEIPT_BLOCK_DEFAULTS = [
+    {"type": t, "visible": True} for t in
+    ("header", "order", "server", "divider", "items", "totals", "payment", "notes", "footer")
+]
+RECEIPT_WIDTH = 32
+
+
+def _clean_receipt_blocks(raw):
+    """Keep known block types in the saved order, add any missing ones at the end, default visible."""
+    out, seen = [], set()
+    if isinstance(raw, list):
+        for b in raw:
+            if isinstance(b, dict) and b.get("type") in RECEIPT_BLOCK_LABELS and b["type"] not in seen:
+                seen.add(b["type"])
+                out.append({"type": b["type"], "visible": bool(b.get("visible", True))})
+    for d in RECEIPT_BLOCK_DEFAULTS:
+        if d["type"] not in seen:
+            out.append(dict(d))
+    return out
+
+
+def _load_receipt_blocks(conn):
+    try:
+        return _clean_receipt_blocks(json.loads(db.get_setting(conn, "receipt_blocks", "") or "null"))
+    except (ValueError, TypeError):
+        return _clean_receipt_blocks(None)
+
+
+def _receipt_price_line(label, amount):
+    price = f"${amount:.2f}" if amount >= 0 else f"-${-amount:.2f}"
+    return f"{label:<{RECEIPT_WIDTH - len(price)}}{price}"
+
+
+def _build_receipt_lines(order, items, cfg, blocks):
+    """Build the receipt as plain lines in block order: [{text, align, bold, big}].
+    The thermal printer and the designer preview follow the same rules."""
+    lines = []
+
+    def add(text="", align="left", bold=False, big=False):
+        lines.append({"text": text, "align": align, "bold": bold, "big": big})
+
+    tip      = float(order.get("tip") or 0)
+    tax      = float(order.get("tax") or 0)
+    discount = float(order.get("discount") or 0)
+    total    = float(order.get("total") or 0)
+    subtotal = total - tip - tax + discount   # // discount first, then tax, then tip //
+
+    for b in blocks:
+        if not b.get("visible"):
+            continue
+        t = b["type"]
+        if t == "header":
+            add(cfg["bar_name"], "center", bold=True, big=True)
+            if cfg["address"]:
+                add(cfg["address"], "center")
+            if cfg["phone"]:
+                add(cfg["phone"], "center")
+        elif t == "divider":
+            add("-" * RECEIPT_WIDTH)
+        elif t == "order":
+            add(f"Order #{order['id']}")
+            add(f"{order['created_at']}")
+        elif t == "server":
+            add(f"Server: {order.get('created_by') or 'unknown'}")
+        elif t == "items":
+            for it in items:
+                line  = f"{it['quantity']}x {it['product_name']}"
+                price = f"${float(it['line_total']):.2f}"
+                pad   = RECEIPT_WIDTH - len(line) - len(price)
+                add(line + (" " * max(1, pad)) + price)
+                for m in json.loads(it.get("modifiers_json") or "[]"):
+                    add(f"   + {m['name']}")
+                if it.get("deal_name"):
+                    add(f"   * {it['deal_name']}")
+        elif t == "totals":
+            if discount:
+                add(_receipt_price_line("Subtotal", subtotal))
+                add(_receipt_price_line("Discount", -discount))
+            if cfg["show_tax"] and tax:
+                add(_receipt_price_line("Tax", tax))
+            if tip:
+                add(_receipt_price_line("Tip", tip))
+            add(_receipt_price_line("TOTAL", total), bold=True)
+        elif t == "payment":
+            add(f"Payment: {order.get('payment_method') or ''}")
+        elif t == "notes":
+            if cfg["notes"]:
+                add(cfg["notes"], "center")
+            if order.get("note"):
+                add(f"Note: {order['note']}")
+        elif t == "footer":
+            add(cfg["footer"] or "Thank you!", "center")
+    return lines
+
+
+
 @app.route("/api/print-receipt/<int:order_id>", methods=["POST"])
 @csrf.exempt
 @login_required
@@ -2587,60 +2694,26 @@ def print_receipt(order_id):
             # 'file' mode — prints to OS default printer via lp/print
             p = escpos_printer.File("/dev/usb/lp0")
 
-        # --- Format receipt ---
+        # --- Format receipt (order/visibility from the Receipt Designer) ---
         conn2 = db.get_db()
-        bar_name    = db.get_setting(conn2, "receipt_bar_name", "THE BAR")
-        bar_address = db.get_setting(conn2, "receipt_address", "")
-        bar_phone   = db.get_setting(conn2, "receipt_phone", "")
-        bar_footer  = db.get_setting(conn2, "receipt_footer", "Thank you!")
-        show_tax    = db.get_setting(conn2, "receipt_show_tax", "1") == "1"
+        cfg = {
+            "bar_name": db.get_setting(conn2, "receipt_bar_name", "THE BAR") or "THE BAR",
+            "address":  db.get_setting(conn2, "receipt_address", ""),
+            "phone":    db.get_setting(conn2, "receipt_phone", ""),
+            "footer":   db.get_setting(conn2, "receipt_footer", "Thank you!"),
+            "notes":    db.get_setting(conn2, "receipt_notes", ""),
+            "show_tax": db.get_setting(conn2, "receipt_show_tax", "1") == "1",
+        }
+        blocks = _load_receipt_blocks(conn2)
         conn2.close()
-        p.set(align="center", bold=True, double_height=True, double_width=True)
-        p.text(bar_name + "\n")
-        p.set(align="center", bold=False, double_height=False, double_width=False)
-        if bar_address:
-            p.text(bar_address + "\n")
-        if bar_phone:
-            p.text(bar_phone + "\n")
-        p.text("-" * 32 + "\n")
-        p.set(align="left")
-        p.text(f"Order #{order['id']}\n")
-        p.text(f"{order['created_at']}\n")
-        p.text(f"Server: {order['created_by'] or 'unknown'}\n")
-        p.text("-" * 32 + "\n")
-
-        for it in items:
-            name  = it["product_name"]
-            qty   = it["quantity"]
-            total = it["line_total"]
-            line  = f"{qty}x {name}"
-            price = f"${total:.2f}"
-            pad   = 32 - len(line) - len(price)
-            p.text(line + (" " * max(1, pad)) + price + "\n")
-            mods = json.loads(it["modifiers_json"] or "[]")
-            for m in mods:
-                p.text(f"   + {m['name']}\n")
-            if "deal_name" in it.keys() and it["deal_name"]:
-                p.text(f"   * {it['deal_name']}\n")
-
-        p.text("-" * 32 + "\n")
-        subtotal = order["total"] - (order["tip"] or 0) + (order["discount"] or 0)
-        if order.get("discount"):
-            p.text(f"{'Subtotal':20}${subtotal:.2f}\n")
-            p.text(f"{'Discount':20}-${order['discount']:.2f}\n")
-        if order.get("tip"):
-            p.text(f"{'Tip':20}${order['tip']:.2f}\n")
-        p.set(bold=True)
-        p.text(f"{'TOTAL':20}${order['total']:.2f}\n")
-        p.set(bold=False)
-        p.text(f"Payment: {order['payment_method']}\n")
-        if order.get("note"):
-            p.text(f"Note: {order['note']}\n")
-        if show_tax and order.get("tax"):
-            p.text(f"{'Tax':20}${order['tax']:.2f}\n")
-        p.text("\n")
-        p.set(align="center")
-        p.text((bar_footer or "Thank you!") + "\n\n\n")
+        lines = _build_receipt_lines(
+            dict(order), [dict(it) for it in items], cfg, blocks
+        )
+        for ln in lines:
+            p.set(align=ln["align"], bold=ln["bold"], double_height=ln["big"], double_width=ln["big"])
+            p.text(ln["text"] + "\n")
+        p.set(align="left", bold=False, double_height=False, double_width=False)
+        p.text("\n\n\n")
         p.cut()
         return jsonify({"success": True})
     except Exception as e:
@@ -2868,6 +2941,12 @@ def admin_receipt_settings():
         db.set_setting(conn, "receipt_phone",       request.form.get("phone", "").strip()[:30])
         db.set_setting(conn, "receipt_footer",      request.form.get("footer", "").strip()[:120])
         db.set_setting(conn, "receipt_show_tax",    "1" if request.form.get("show_tax") else "0")
+        db.set_setting(conn, "receipt_notes",       request.form.get("notes", "").strip()[:200])
+        try:
+            raw_blocks = json.loads(request.form.get("blocks_json", "") or "null")
+        except ValueError:
+            raw_blocks = None
+        db.set_setting(conn, "receipt_blocks", json.dumps(_clean_receipt_blocks(raw_blocks)))
         flash("Receipt settings saved.", "success")
         conn.close()
         return redirect(url_for("admin_receipt_settings"))
@@ -2878,9 +2957,23 @@ def admin_receipt_settings():
         "phone":    db.get_setting(conn, "receipt_phone", ""),
         "footer":   db.get_setting(conn, "receipt_footer", "Thank you!"),
         "show_tax": db.get_setting(conn, "receipt_show_tax", "1") == "1",
+        "notes":    db.get_setting(conn, "receipt_notes", ""),
     }
+    blocks = _load_receipt_blocks(conn)
     conn.close()
-    return render_template("receipt_settings.html", settings=settings)
+    sample = {
+        "id": 42, "created_at": "2026-07-10 21:00", "created_by": "bartender",
+        "items": [
+            {"quantity": 2, "product_name": "Draft Beer", "line_total": 10.0, "modifiers_json": "[]", "deal_name": ""},
+            {"quantity": 1, "product_name": "Mojito", "line_total": 8.0, "modifiers_json": '[{"name":"Extra mint"}]', "deal_name": ""},
+        ],
+        "subtotal": 18.0, "discount": 0.0, "tax": 0.0, "tip": 2.0, "total": 20.0,
+        "payment_method": "Cash", "note": "",
+    }
+    return render_template(
+        "receipt_settings.html", settings=settings, blocks=blocks,
+        labels=RECEIPT_BLOCK_LABELS, sample=sample,
+    )
 
 # ================================================================ AUDIT LOG ==
 
