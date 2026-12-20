@@ -10,6 +10,9 @@
   --text-dim: #a89a80;
   --danger: #b6482f;
   --success: #6f8f4a;
+  --glow-a: rgba(209, 137, 47, 0.30);
+  --glow-b: rgba(209, 137, 47, 0.10);
+  --grid: rgba(255, 255, 255, 0.025);
   font-size: 16px;
 }
 
@@ -23,6 +26,9 @@ html[data-theme="light"] {
   --amber-glow: rgba(184, 114, 42, 0.14);
   --text: #2a2318;
   --text-dim: #6b5f4a;
+  --glow-a: rgba(184, 114, 42, 0.12);
+  --glow-b: rgba(184, 114, 42, 0.06);
+  --grid: rgba(60, 40, 10, 0.035);
 }
 
 * { box-sizing: border-box; }
@@ -31,8 +37,12 @@ body {
   margin: 0;
   background: var(--bg);
   background-image:
-    radial-gradient(circle at 15% 0%, rgba(209,137,47,0.06), transparent 45%),
-    repeating-linear-gradient(180deg, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px);
+    radial-gradient(ellipse 60% 50% at 0% 0%, var(--glow-a), transparent 70%),
+    radial-gradient(ellipse 50% 45% at 100% 100%, var(--glow-b), transparent 70%),
+    linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.12) 100%),
+    repeating-linear-gradient(90deg, var(--grid) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(0deg, var(--grid) 0 1px, transparent 1px 48px);
+  background-attachment: fixed;
   color: var(--text);
   font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   min-height: 100vh;
@@ -46,7 +56,7 @@ a { color: var(--amber); text-decoration: none; }
   align-items: center;
   gap: 24px;
   padding: 10px 20px;
-  background: var(--bg-panel);
+  background: linear-gradient(90deg, var(--bg-panel) 0%, var(--bg-panel-2) 100%);
   border-bottom: 1px solid var(--wood-line);
   position: sticky;
   top: 0;
