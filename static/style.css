@@ -806,3 +806,6 @@ input:focus, select:focus { outline: none; border-color: var(--amber); }
   box-shadow: 0 8px 22px -8px var(--glow-a);
 }
 .btn-amber:hover { filter: brightness(1.08); }
+
+/* // long venue names are cut with an ellipsis instead of pushing the nav out of the top bar // */
+.brand-text { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }

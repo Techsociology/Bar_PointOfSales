@@ -441,7 +441,16 @@ SETTINGS_PAGES = ["settings_hub", "change_password", "admin_card_reader", "admin
 
 @app.context_processor
 def _settings_pages():
-    return {"settings_pages": SETTINGS_PAGES, "reset_mode": RESET_MODE}
+    conn = db.get_db()
+    try:
+        venue = db.get_setting(conn, "receipt_bar_name", "THE BAR")
+    finally:
+        conn.close()
+    return {
+        "settings_pages": SETTINGS_PAGES,
+        "reset_mode": RESET_MODE,
+        "venue_name": (venue or "").strip() or "THE BAR",
+    }
 
 # ---- Settings hub: one page of buttons; admins see everything, staff only their account ----
 
