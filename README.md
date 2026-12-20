@@ -84,6 +84,19 @@ PORT=8080 python app.py         # Mac / Linux
 
 `--no-browser` skips opening a browser tab on startup (useful on a headless server). Both flags work the same way on `launcher.py` / the compiled exe.
 
+### Forgot the admin password?
+
+There's no email reset. Instead, run the app with `--reset-password` from a terminal on the computer that holds the data — it only works for admin accounts:
+
+| How you run it | Command |
+|---|---|
+| `python app.py` | `python app.py --reset-password` |
+| Compiled exe | `BarPOS.exe --reset-password` (from the exe's folder) |
+
+The terminal asks for the admin username (staff accounts are refused), then opens a one-time page in your browser with **New password** / **Confirm new password** for that account. Submitting it changes the password and exits the command; nothing else about your data is touched.
+
+The page is restricted to `localhost` the same way first-run setup is — set `ALLOW_REMOTE_SETUP=1` for that run to allow it from another computer, and `--port`/`--no-browser` work the same way here too. It expires after 10 minutes or as soon as it's used, whichever comes first.
+
 ---
 
 ## Accessing from phones and other devices

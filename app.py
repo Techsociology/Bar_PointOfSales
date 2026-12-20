@@ -3,6 +3,9 @@ import sys
 import json
 import re
 import secrets
+import socket
+import time
+import threading
 import base64
 import uuid
 import urllib.request
@@ -305,6 +308,53 @@ def _require_setup():
     if not has_user:
         return redirect(url_for("setup"))
 
+_RESET_STATE = {}
+RESET_MODE = False  
+
+@app.before_request
+def _reset_mode_only():
+    if not RESET_MODE:
+        return None
+    if request.endpoint in ("reset_password_page", "static"):
+        return None
+    return ("Password reset is running. Only the reset link printed in the terminal works until it is used.", 404)
+
+def _reset_password_route(token):
+    st = _RESET_STATE
+    if not st or st.get("used") or time.time() > st.get("expires", 0):
+        return ("This password reset link has expired or was already used. "
+                "Run `python app.py --reset-password` again.", 410)
+    if not secrets.compare_digest(token, st["token"]):
+        return "Invalid reset link.", 404
+    if _setup_blocked_remote():
+        return (
+            "Password reset only works from the computer running Bar POS (localhost), "
+            "so nobody else on the network can use it. For a headless server, set "
+            "ALLOW_REMOTE_SETUP=1 for that run, reset the password, then remove it.",
+            403,
+        )
+    if request.method == "POST":
+        new_pw  = request.form.get("new_password", "")
+        confirm = request.form.get("confirm_password", "")
+        if len(new_pw) < 4:
+            flash("New password must be at least 4 characters.", "error")
+        elif new_pw != confirm:
+            flash("New passwords do not match.", "error")
+        else:
+            conn = db.get_db()
+            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                         (generate_password_hash(new_pw), st["user_id"]))
+            db.log_audit(conn, st["username"], "password_reset_cli", st["username"], "")
+            conn.commit()
+            conn.close()
+            st["used"] = True
+            threading.Timer(1.0, lambda: os._exit(0)).start()
+            return render_template("reset_password.html", username=st["username"], done=True)
+    return render_template("reset_password.html", username=st["username"], done=False)
+
+app.add_url_rule("/reset-password/<token>", "reset_password_page",
+                  _reset_password_route, methods=["GET", "POST"])
+
 def _setup_blocked_remote():
     # // claiming the owner account is restricted to the machine running the app, //
     # // so nobody else on the network can race the real owner to /setup first //
@@ -356,6 +406,8 @@ def setup():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    if session.get("user_id") and request.method == "GET":
+        return redirect(url_for("admin_dashboard") if session.get("role") == "admin" else url_for("pos"))
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
@@ -389,7 +441,7 @@ SETTINGS_PAGES = ["settings_hub", "change_password", "admin_card_reader", "admin
 
 @app.context_processor
 def _settings_pages():
-    return {"settings_pages": SETTINGS_PAGES}
+    return {"settings_pages": SETTINGS_PAGES, "reset_mode": RESET_MODE}
 
 # ---- Settings hub: one page of buttons; admins see everything, staff only their account ----
 
@@ -2856,20 +2908,87 @@ def api_ticket_color(ticket_id):
     return jsonify({"success": True, "color": color})
 
 
+def free_port():
+    """Ask the OS for a free local port — used so --reset-password doesn't
+    collide with whatever port the main app might already be running on."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def run_reset_password_cli(port, no_browser):
+    """Shared by app.py and launcher.py: prompt for an admin username in the
+    terminal, then serve a one-time local page to set that account's new password.
+    port=None picks a free port automatically, so this doesn't collide with an
+    already-running Bar POS on the usual port."""
+    global RESET_MODE
+    import webbrowser
+    if port is None:
+        port = free_port()
+    print(f"Database: {db.DB_PATH}")
+    uname = input("Admin username to reset: ").strip()
+    conn = db.get_db()
+    user = conn.execute("SELECT * FROM users WHERE username = ?", (uname,)).fetchone()
+    conn.close()
+    if not user:
+        print(f"No user named '{uname}'.")
+        sys.exit(1)
+    if user["role"] != "admin":
+        print(f"'{uname}' is not an admin account — only admin passwords can be reset this way.")
+        sys.exit(1)
+
+    RESET_MODE = True
+    _RESET_STATE.update({
+        "token": secrets.token_urlsafe(24),
+        "username": uname,
+        "user_id": user["id"],
+        "expires": time.time() + 600,
+        "used": False,
+    })
+    link = f"http://127.0.0.1:{port}/reset-password/{_RESET_STATE['token']}"
+    print("=" * 60)
+    print("  One-time password reset link (valid for 10 minutes):")
+    print(f"  {link}")
+    print("  Leave this window open — it closes on its own once you submit.")
+    print("=" * 60)
+
+    def _expire_if_unused():
+        if not _RESET_STATE.get("used"):
+            print("\nReset link expired after 10 minutes with no submission. Exiting.")
+            os._exit(1)
+    threading.Timer(600, _expire_if_unused).start()
+
+    if not no_browser:
+        threading.Thread(target=lambda: (time.sleep(1.0), webbrowser.open(link)), daemon=True).start()
+
+    try:
+        from waitress import serve
+        serve(app, host="0.0.0.0", port=port)
+    except ImportError:
+        app.run(host="0.0.0.0", port=port, debug=False)
+    sys.exit(0)
+
+
 if __name__ == "__main__":
     import argparse
-    import socket
-    import threading
-    import time
     import webbrowser
 
     _ap = argparse.ArgumentParser(description="Bar POS")
-    _ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 5000)),
-                      help="port to listen on (default: $PORT or 5000)")
+    _ap.add_argument("--port", type=int, default=None,
+                      help="port to listen on (default: $PORT or 5000; "
+                           "with --reset-password, an automatically chosen free port)")
     _ap.add_argument("--no-browser", action="store_true",
                       help="don't open a browser tab on startup")
+    _ap.add_argument("--reset-password", action="store_true",
+                      help="reset an admin account's password from a one-time local page")
     _args = _ap.parse_args()
-    port = _args.port
+
+    if _args.reset_password:
+        run_reset_password_cli(_args.port, _args.no_browser)
+
+    port = _args.port if _args.port is not None else int(os.environ.get("PORT", 5000))
 
     def local_ip():
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

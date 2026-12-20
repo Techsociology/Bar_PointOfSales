@@ -18,12 +18,15 @@ import webbrowser
 
 
 _ap = argparse.ArgumentParser(description="Bar POS launcher")
-_ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 5000)),
-                  help="port to listen on (default: $PORT or 5000)")
+_ap.add_argument("--port", type=int, default=None,
+                  help="port to listen on (default: $PORT or 5000; "
+                       "with --reset-password, an automatically chosen free port)")
 _ap.add_argument("--no-browser", action="store_true",
                   help="don't open a browser tab on startup")
+_ap.add_argument("--reset-password", action="store_true",
+                  help="reset an admin account's password from a one-time local page")
 _args, _ = _ap.parse_known_args()
-PORT = _args.port
+PORT = _args.port if _args.port is not None else int(os.environ.get("PORT", 5000))
 
 
 def open_browser():
@@ -65,6 +68,9 @@ if __name__ == "__main__":
         )
         input("\nPress Enter to close...")
         sys.exit(1)
+
+    if _args.reset_password:
+        posapp.run_reset_password_cli(_args.port, _args.no_browser)
 
     try:
         if not _args.no_browser:
