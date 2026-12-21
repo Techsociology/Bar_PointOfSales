@@ -1508,6 +1508,45 @@ def add_category():
         conn.close()
     return redirect(url_for("admin_products"))
 
+def _add_product_to_deals(conn, product_id):
+    """A new (or re-categorised) drink joins every deal that covers its category, at the deal's
+    usual discount (median % off of the drinks already in it). Returns [(deal name, price), ...]."""
+    prod = conn.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    if not prod or not prod["price"] or prod["price"] <= 0:
+        return []
+    cat = str(prod["category_id"] or 0)
+    added = []
+    for rule in conn.execute("SELECT * FROM price_rules ORDER BY id").fetchall():
+        scope = {x.strip() for x in (rule["scope_id"] or "").split(",") if x.strip()}
+        if cat not in scope:
+            continue
+        if conn.execute("SELECT 1 FROM price_rule_items WHERE rule_id = ? AND product_id = ?",
+                        (rule["id"], product_id)).fetchone():
+            continue
+        cuts = sorted(
+            1 - r["price"] / r["list"]
+            for r in conn.execute(
+                "SELECT i.price AS price, p.price AS list FROM price_rule_items i "
+                "JOIN products p ON p.id = i.product_id WHERE i.rule_id = ? AND p.price > 0", (rule["id"],))
+            if r["price"] < r["list"]
+        )
+        if not cuts:
+            continue                         # nothing to copy a discount from: leave it for the owner
+        cut = cuts[len(cuts) // 2]           # median
+        price = max(0.0, min(prod["price"], round(prod["price"] * (1 - cut), 2)))
+        conn.execute("INSERT INTO price_rule_items (rule_id, product_id, price) VALUES (?, ?, ?)",
+                     (rule["id"], product_id, price))
+        db.log_audit(conn, session.get("username"), "scheduled_pricing_auto_add",
+                     f"deal#{rule['id']} {rule['name']}", f"{prod['name']} -> ${price:.2f} (list ${prod['price']:.2f})")
+        added.append((rule["name"], price))
+    return added
+
+def _deal_notice(added):
+    if not added:
+        return ""
+    return " Also added to " + ", ".join(f"deal '{n}' at ${p:.2f}" for n, p in added) + \
+           " (same discount as the other drinks there; change it under Scheduled Pricing)."
+
 @app.route("/admin/product/add", methods=["POST"])
 @admin_required
 def add_product():
@@ -1520,13 +1559,14 @@ def add_product():
     category_id = request.form.get("category_id") or None
     if name:
         conn = db.get_db()
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO products (name, category_id, price, active) VALUES (?, ?, ?, 1)",
             (name, category_id, price),
         )
+        added = _add_product_to_deals(conn, cur.lastrowid)
         conn.commit()
         conn.close()
-        flash(f"Product '{name}' added.", "success")
+        flash(f"Product '{name}' added." + _deal_notice(added), "success")
     return redirect(url_for("admin_products"))
 
 @app.route("/admin/product/<int:product_id>/edit", methods=["POST"])
@@ -1544,13 +1584,17 @@ def edit_product(product_id):
         flash("Price must be a number.", "error")
         return redirect(url_for("admin_products"))
     conn = db.get_db()
+    old_cat = conn.execute("SELECT category_id FROM products WHERE id = ?", (product_id,)).fetchone()
     conn.execute(
         "UPDATE products SET name = ?, price = ?, category_id = ? WHERE id = ?",
         (name, price, category_id, product_id),
     )
+    added = []
+    if old_cat is not None and str(old_cat["category_id"] or "") != str(category_id or ""):
+        added = _add_product_to_deals(conn, product_id)   # moved into a category that has deals
     conn.commit()
     conn.close()
-    flash(f"'{name}' updated.", "success")
+    flash(f"'{name}' updated." + _deal_notice(added), "success")
     return redirect(url_for("admin_products"))
 
 @app.route("/admin/product/<int:product_id>/toggle", methods=["POST"])
