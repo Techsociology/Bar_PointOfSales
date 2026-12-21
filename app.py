@@ -472,7 +472,7 @@ def settings_hub():
             "reader_on": db.get_setting(conn, "card_reader_enabled", "0") == "1",
             "reader_type": db.get_setting(conn, "card_reader_type", "stripe").capitalize(),
             "unmatched": conn.execute(
-                "SELECT COUNT(*) FROM card_charges WHERE status = 'COMPLETED' AND order_id IS NULL").fetchone()[0],
+                "SELECT COUNT(*) FROM card_charges WHERE status = 'COMPLETED' AND order_id IS NULL AND resolution IS NULL").fetchone()[0],
             "products": conn.execute("SELECT COUNT(*) FROM products WHERE active = 1").fetchone()[0],
             "deals": len(rules), "deals_live": len(live),
             "tax": db.get_setting(conn, "tax_rate", "0") or "0",
@@ -2161,7 +2161,7 @@ def admin_card_charges():
         "SELECT * FROM card_charges ORDER BY created_at DESC LIMIT 200"
     ).fetchall()
     conn.close()
-    unmatched = [r for r in rows if r["status"] == "COMPLETED" and not r["order_id"]]
+    unmatched = [r for r in rows if r["status"] == "COMPLETED" and not r["order_id"] and not r["resolution"]]
     unknown   = [r for r in rows if r["status"] in ("PENDING", "IN_PROGRESS", "CANCEL_REQUESTED") and not r["order_id"]]
     return render_template("card_charges.html", rows=rows, unmatched=unmatched, unknown=unknown)
 
@@ -2178,6 +2178,59 @@ def admin_card_charge_refresh(checkout_id):
         flash("%s reports: %s" % ((row["provider"] if row else "square").title(), co.get("status", "unknown")), "success")
     except RuntimeError as e:
         flash(str(e), "error")
+    return redirect(url_for("admin_card_charges"))
+
+@app.route("/admin/card-charges/<checkout_id>/record-order", methods=["POST"])
+@admin_required
+def admin_card_charge_record_order(checkout_id):
+    """The customer was charged but the sale was never saved: create an order for the charged
+    amount on the open shift and link it, so the money shows up in the shift totals."""
+    conn = db.get_db()
+    ch = conn.execute("SELECT * FROM card_charges WHERE checkout_id = ?", (checkout_id,)).fetchone()
+    if not ch or ch["status"] != "COMPLETED" or ch["order_id"] or ch["resolution"]:
+        conn.close()
+        flash("That charge can't be recorded as an order (already handled, or not completed).", "error")
+        return redirect(url_for("admin_card_charges"))
+    shift = get_open_shift(conn)
+    if not shift:
+        conn.close()
+        flash("Open a shift first, then record the charge as an order.", "error")
+        return redirect(url_for("admin_card_charges"))
+    amount = round(ch["amount_cents"] / 100, 2)
+    cur = conn.execute(
+        "INSERT INTO orders (shift_id, created_at, created_by, total, payment_method, note, tip, discount, tax, payment_ref) "
+        "VALUES (?, ?, ?, ?, 'card', ?, 0, 0, 0, ?)",
+        (shift["id"], db.now_iso(), session.get("username"), amount,
+         "Recovered card charge (sale was not saved at checkout)", ch["payment_ids"] or None),
+    )
+    order_id = cur.lastrowid
+    conn.execute(
+        "INSERT INTO order_items (order_id, product_name, base_price, quantity, line_total, modifiers_json) "
+        "VALUES (?, 'Recovered card payment', ?, 1, ?, '[]')", (order_id, amount, amount))
+    conn.execute("UPDATE card_charges SET order_id = ? WHERE checkout_id = ?", (order_id, checkout_id))
+    db.log_audit(conn, session.get("username"), "card_charge_recorded", f"order#{order_id}",
+                 f"${amount:.2f} {ch['provider']} charge {ch['payment_ids'] or checkout_id}")
+    conn.commit()
+    conn.close()
+    flash(f"Recorded ${amount:.2f} as Order #{order_id} on the open shift.", "success")
+    return redirect(url_for("order_detail", order_id=order_id))
+
+@app.route("/admin/card-charges/<checkout_id>/mark-refunded", methods=["POST"])
+@admin_required
+def admin_card_charge_mark_refunded(checkout_id):
+    """The admin refunded this charge in the Square/Stripe dashboard (this app can't issue refunds)."""
+    conn = db.get_db()
+    ch = conn.execute("SELECT * FROM card_charges WHERE checkout_id = ?", (checkout_id,)).fetchone()
+    if not ch or ch["status"] != "COMPLETED" or ch["order_id"] or ch["resolution"]:
+        conn.close()
+        flash("That charge can't be marked refunded (already handled, or not completed).", "error")
+        return redirect(url_for("admin_card_charges"))
+    conn.execute("UPDATE card_charges SET resolution = 'refunded_manually' WHERE checkout_id = ?", (checkout_id,))
+    db.log_audit(conn, session.get("username"), "card_charge_marked_refunded", checkout_id,
+                 f"${ch['amount_cents'] / 100:.2f} {ch['provider']} {ch['payment_ids'] or ''} refunded in the provider dashboard")
+    conn.commit()
+    conn.close()
+    flash("Marked as refunded in the provider dashboard.", "success")
     return redirect(url_for("admin_card_charges"))
 
 # ---- Happy hour admin + live prices ----

@@ -251,6 +251,10 @@ def init_db():
         )
         """
     )
+    # // orphan-charge handling: how an admin resolved a charge that never got an order //
+    _cc = {row["name"] for row in conn.execute("PRAGMA table_info(card_charges)")}
+    if "resolution" not in _cc:
+        conn.execute("ALTER TABLE card_charges ADD COLUMN resolution TEXT")
     for _tbl in ("ticket_items", "order_items"):
         _cols = {row["name"] for row in conn.execute("PRAGMA table_info(%s)" % _tbl)}
         if "list_price" not in _cols:
