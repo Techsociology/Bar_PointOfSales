@@ -70,12 +70,17 @@ else:
     app.secret_key = key
 
 # CSRF protection — all HTML forms are protected automatically.
-# JSON API routes (fetch/XHR) send the token in the X-CSRFToken header instead.
+# JSON API routes (fetch/XHR) get the X-CSRFToken header added by the fetch wrapper in base.html.
 app.config["WTF_CSRF_TIME_LIMIT"] = None   # tokens don't expire mid-shift
+# // login cookie is never sent on cross-site POSTs, and scripts can't read it //
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
 csrf = CSRFProtect(app)
 
 @app.errorhandler(CSRFError)
 def handle_csrf_error(e):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Your session expired. Reload the page and try again."}), 400
     flash("Your session expired or the form was tampered with. Please try again.", "error")
     return redirect(request.referrer or url_for("pos"))
 
@@ -722,7 +727,6 @@ def reprice_item(conn, it, now, strict):
     return out
 
 @app.route("/api/order", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_create_order():
     conn  = db.get_db()
@@ -843,7 +847,6 @@ def api_create_order():
 # ----------------------------------------------------------------- tickets --
 
 @app.route("/api/ticket/create", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_create_ticket():
     conn  = db.get_db()
@@ -864,7 +867,6 @@ def api_create_ticket():
     return jsonify({"success": True, "ticket_id": ticket_id, "label": label})
 
 @app.route("/api/ticket/<int:ticket_id>", methods=["GET"])
-@csrf.exempt
 @login_required
 def api_get_ticket(ticket_id):
     conn   = db.get_db()
@@ -898,7 +900,6 @@ def api_get_ticket(ticket_id):
     })
 
 @app.route("/api/ticket/<int:ticket_id>/items", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_ticket_add_item(ticket_id):
     conn   = db.get_db()
@@ -933,7 +934,6 @@ def api_ticket_add_item(ticket_id):
     return jsonify({"success": True})
 
 @app.route("/api/ticket/<int:ticket_id>/item/<int:item_id>/remove", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_ticket_remove_item(ticket_id, item_id):
     conn = db.get_db()
@@ -945,7 +945,6 @@ def api_ticket_remove_item(ticket_id, item_id):
     return jsonify({"success": True})
 
 @app.route("/api/ticket/<int:ticket_id>/rename", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_ticket_rename(ticket_id):
     """Rename a tab."""
@@ -962,7 +961,6 @@ def api_ticket_rename(ticket_id):
     return jsonify({"success": True, "label": label})
 
 @app.route("/api/ticket/<int:ticket_id>/note", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_ticket_note(ticket_id):
     """Save a note on a tab."""
@@ -979,7 +977,6 @@ def api_ticket_note(ticket_id):
     return jsonify({"success": True, "note": note})
 
 @app.route("/api/ticket/<int:ticket_id>/checkout", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_ticket_checkout(ticket_id):
     """Convert an open ticket into a paid order and delete the ticket."""
@@ -1093,7 +1090,6 @@ def api_ticket_checkout(ticket_id):
     return jsonify({"success": True, "order_id": order_id, "total": total})
 
 @app.route("/api/ticket/<int:ticket_id>/delete", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_ticket_delete(ticket_id):
     conn = db.get_db()
@@ -1785,7 +1781,6 @@ def _get_stripe():
 @app.route("/api/stripe/create-payment-intent", methods=["POST"])
 @login_required
 @card_reader_gate
-@csrf.exempt
 def stripe_create_payment_intent():
     """Create a PaymentIntent and send it to the Stripe Terminal reader."""
     if not STRIPE_AVAILABLE:
@@ -1839,7 +1834,6 @@ def stripe_create_payment_intent():
 @app.route("/api/stripe/simulate-present", methods=["POST"])
 @login_required
 @card_reader_gate
-@csrf.exempt
 def stripe_simulate_present():
     """
     Simulated reader only — triggers the virtual card tap.
@@ -2492,7 +2486,6 @@ def admin_scheduled_pricing_delete(rule_id):
 # ---- Saved card names (names on file) ----
 
 @app.route("/api/card-names", methods=["GET"])
-@csrf.exempt
 @login_required
 def api_card_names():
     """Return list of saved card holder names."""
@@ -2506,7 +2499,6 @@ def api_card_names():
     return jsonify(names)
 
 @app.route("/api/card-names", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_card_names_save():
     """Save (or delete) a card holder name."""
@@ -2644,7 +2636,6 @@ def _build_receipt_lines(order, items, cfg, blocks):
 
 
 @app.route("/api/print-receipt/<int:order_id>", methods=["POST"])
-@csrf.exempt
 @login_required
 def print_receipt(order_id):
     """
@@ -2990,7 +2981,6 @@ def admin_audit_log():
 # ================================================================ TICKET COLOR ==
 
 @app.route("/api/ticket/<int:ticket_id>/color", methods=["POST"])
-@csrf.exempt
 @login_required
 def api_ticket_color(ticket_id):
     conn   = db.get_db()
