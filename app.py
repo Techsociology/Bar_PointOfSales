@@ -237,7 +237,7 @@ def compute_shift_cash(conn, shift_id, starting_cash):
     For split orders the split amounts are stored per-method in order_splits.
     For non-split orders the full order total is attributed to payment_method.
     We only count cash portions toward the expected drawer amount.
-    Cash refunds issued as cash (or 'original' on a cash order) reduce the drawer.
+    Cash refunds issued as cash reduce the drawer; 'original' refunds reduce it by the order's cash share.
     """
     orders = conn.execute(
         "SELECT id, payment_method, total FROM orders WHERE shift_id = ? AND voided = 0",
@@ -246,6 +246,7 @@ def compute_shift_cash(conn, shift_id, starting_cash):
     total_sales = sum(o["total"] for o in orders)
 
     cash_sales = 0.0
+    cash_share = {}                     # // order id -> fraction of the order that was paid in cash //
     for o in orders:
         # Check if this order has split rows
         splits = conn.execute(
@@ -253,9 +254,12 @@ def compute_shift_cash(conn, shift_id, starting_cash):
         ).fetchall()
         if splits:
             # Use the explicit per-method amounts
-            cash_sales += sum(s["amount"] for s in splits if s["method"] == "cash")
+            cash_part = sum(s["amount"] for s in splits if s["method"] == "cash")
+            cash_sales += cash_part
+            cash_share[o["id"]] = (cash_part / o["total"]) if o["total"] else 0.0
         else:
             # Non-split: full total goes to the one method
+            cash_share[o["id"]] = 1.0 if o["payment_method"] == "cash" else 0.0
             if o["payment_method"] == "cash":
                 cash_sales += o["total"]
 
@@ -265,16 +269,17 @@ def compute_shift_cash(conn, shift_id, starting_cash):
     if order_ids:
         q_marks = ",".join("?" * len(order_ids))
         refund_rows = conn.execute(
-            f"SELECT r.amount, r.method, o.payment_method "
-            f"FROM refunds r JOIN orders o ON o.id = r.order_id "
+            f"SELECT r.amount, r.method, r.order_id "
+            f"FROM refunds r "
             f"WHERE r.order_id IN ({q_marks})",
             order_ids,
         ).fetchall()
         for r in refund_rows:
             if r["method"] == "cash":
                 cash_refunds += r["amount"]
-            elif r["method"] == "original" and r["payment_method"] == "cash":
-                cash_refunds += r["amount"]
+            elif r["method"] == "original":
+                # // a split order is refunded back to its parts in the same proportion it was paid //
+                cash_refunds += r["amount"] * cash_share.get(r["order_id"], 0.0)
 
     expected_cash = (starting_cash or 0) + cash_sales - cash_refunds
     return total_sales, cash_sales, expected_cash
