@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import math
 import re
 import secrets
 import socket
@@ -746,18 +747,8 @@ def api_create_order():
     note           = data.get("note", "")
     splits         = data.get("splits", [])   # [{method, amount}]
 
-    try:
-        tip = float(data.get("tip") or 0)
-    except (TypeError, ValueError):
-        tip = 0.0
-    if tip < 0:
-        tip = 0.0
-
-    try:
-        discount = float(data.get("discount") or 0)
-    except (TypeError, ValueError):
-        discount = 0.0
-    discount = max(0.0, discount)
+    tip      = _clean_amount(data.get("tip"))
+    discount = _clean_amount(data.get("discount"))
 
     if not items:
         conn.close()
@@ -769,7 +760,7 @@ def api_create_order():
     tax_rate  = float(db.get_setting(conn, "tax_rate", "0") or "0") / 100.0
     taxable   = max(0.0, subtotal - discount)
     tax       = round(taxable * tax_rate, 2)
-    total     = max(0.0, taxable + tax + tip)
+    total     = round(max(0.0, taxable + tax + tip), 2)
 
     cur = conn.cursor()
 
@@ -999,16 +990,8 @@ def api_ticket_checkout(ticket_id):
     splits         = data.get("splits", [])
     order_note     = data.get("note", ticket["note"] or "")
 
-    try:
-        tip = float(data.get("tip") or 0)
-    except (TypeError, ValueError):
-        tip = 0.0
-
-    try:
-        discount = float(data.get("discount") or 0)
-    except (TypeError, ValueError):
-        discount = 0.0
-    discount = max(0.0, discount)
+    tip      = _clean_amount(data.get("tip"))
+    discount = _clean_amount(data.get("discount"))
 
     items = conn.execute(
         "SELECT * FROM ticket_items WHERE ticket_id = ?", (ticket_id,)
@@ -1021,7 +1004,7 @@ def api_ticket_checkout(ticket_id):
     tax_rate  = float(db.get_setting(conn, "tax_rate", "0") or "0") / 100.0
     taxable   = max(0.0, subtotal - discount)
     tax       = round(taxable * tax_rate, 2)
-    total     = max(0.0, taxable + tax + max(0, tip))
+    total     = round(max(0.0, taxable + tax + tip), 2)
 
     # Build note
     base_note = f"Tab: {ticket['label']}"
@@ -1124,6 +1107,8 @@ def open_shift():
         starting_cash = float(request.form.get("starting_cash") or 0)
     except ValueError:
         starting_cash = 0.0
+    if not math.isfinite(starting_cash) or starting_cash < 0:
+        starting_cash = 0.0
     conn.execute(
         "INSERT INTO shifts (opened_at, opened_by, starting_cash, status) VALUES (?, ?, ?, 'open')",
         (db.now_iso(), session.get("username"), starting_cash),
@@ -1151,6 +1136,8 @@ def close_shift():
 
     try:
         ending_cash = float(ending_cash_raw)
+        if not math.isfinite(ending_cash):
+            raise ValueError
     except ValueError:
         flash("Counted cash must be a number.", "error")
         conn.close()
@@ -2073,6 +2060,17 @@ def _verify_card_checkout(conn, checkout_id, total):
         warn = "CARD AMOUNT MISMATCH: charged $%.2f, order total $%.2f" % (row["amount_cents"] / 100.0, total)
     return pids, warn, None
 
+def _clean_amount(value, default=0.0):
+    """A money value from the browser: a real, finite number that is not negative. Anything else (blank, text,
+    NaN, Infinity, a minus sign) becomes `default` so it can't be saved or break the totals."""
+    try:
+        v = float(value or 0)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(v) or v < 0:
+        return default
+    return v
+
 def _split_error(splits):
     """A split must be a list of parts with a real, non-negative amount. (A negative part could make the
     other parts add up to the total while charging a card for more than the sale is worth.)"""
@@ -2983,7 +2981,7 @@ def refund_order(order_id):
         flash("Invalid refund amount.", "error")
         return redirect(url_for("order_detail", order_id=order_id))
 
-    if amount <= 0 or amount > max_refundable:
+    if not math.isfinite(amount) or amount <= 0 or amount > max_refundable:
         conn.close()
         flash(f"Refund amount must be between $0.01 and ${max_refundable:.2f}.", "error")
         return redirect(url_for("order_detail", order_id=order_id))
