@@ -1057,6 +1057,12 @@ def api_ticket_checkout(ticket_id):
             base_note = base_note + " | " + w
 
     cur = conn.cursor()
+    # // claim the tab's items first //
+    claimed = cur.execute("DELETE FROM ticket_items WHERE ticket_id = ?", (ticket_id,)).rowcount
+    if claimed != len(items):
+        conn.rollback()
+        conn.close()
+        return jsonify({"error": "This tab was just paid or changed. Check History before charging again."}), 409
     cur.execute(
         "INSERT INTO orders (shift_id, created_at, created_by, total, payment_method, note, tip, discount, tax, payment_ref) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1083,7 +1089,6 @@ def api_ticket_checkout(ticket_id):
             (order_id, it["product_id"], it["product_name"], it["base_price"],
              it["quantity"], it["modifiers_json"], it["line_total"], it["list_price"], it["deal_name"]),
         )
-    cur.execute("DELETE FROM ticket_items WHERE ticket_id = ?", (ticket_id,))
     cur.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
     conn.commit()
     conn.close()
