@@ -124,6 +124,8 @@
         <div id="compDisplay" style="font-size:12px; color:#6db86d; margin-top:6px; display:none;"></div>
       </div>
 
+      <button type="button" class="btn btn-ghost btn-bill" id="billBtn">🧾 Print Bill</button>
+
       <div class="ticket-actions">
         <button type="button" class="btn btn-ghost" id="clearCartBtn">Clear</button>
         <button type="button" class="btn btn-amber btn-block" id="chargeBtn">Charge &amp; Print Ticket</button>
@@ -261,6 +263,18 @@ function confirmClose(form) {
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" id="splitCancel">Cancel</button>
       <button type="button" class="btn btn-amber" id="splitConfirm">Confirm Split</button>
+    </div>
+  </div>
+</div>
+
+<!-- Unpaid bill preview -->
+<div class="modal-backdrop" id="billModal">
+  <div class="modal-card">
+    <div class="bill-paper" id="billPaper"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-ghost" id="billClose">Close</button>
+      <button type="button" class="btn btn-ghost" id="billBrowser">Print (Browser)</button>
+      <button type="button" class="btn btn-amber" id="billThermal">🖨 Thermal Printer</button>
     </div>
   </div>
 </div>

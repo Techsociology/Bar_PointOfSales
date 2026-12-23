@@ -847,6 +847,57 @@
     renderTicket();
   });
 
+  // ---- Unpaid bill (no order, no money): built by the server from the saved tab ----
+  const billModal = document.getElementById("billModal");
+  const billPaper = document.getElementById("billPaper");
+  let billRequest = null;
+
+  async function requestBill(action) {
+    const res = await fetch("/api/ticket/" + billRequest.id + "/bill", {
+      method:  "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": getCSRFToken() },
+      body:    JSON.stringify({ discount: billRequest.discount, action }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not print the bill.");
+    return data;
+  }
+
+  document.getElementById("billBtn").addEventListener("click", async () => {
+    const t = activeTicket();
+    if (!t.items.length) { alert("Add at least one item first."); return; }
+    if (!t.id) { alert("This order isn't saved yet. Reload the page and try again."); return; }
+    billRequest = { id: t.id, discount: t.discountAmount || 0 };
+    try {
+      const data = await requestBill("open");
+      billPaper.innerHTML = "";
+      data.lines.forEach((line) => {
+        const row = document.createElement("div");
+        row.textContent = line.text;
+        row.style.textAlign = line.align;
+        if (line.bold) row.style.fontWeight = "700";
+        if (line.big) row.style.fontSize = "1.3em", row.style.width = "auto";
+        billPaper.appendChild(row);
+      });
+      billModal.classList.add("show");
+    } catch (e) { alert(e.message); }
+  });
+  document.getElementById("billClose").addEventListener("click", () => billModal.classList.remove("show"));
+  billModal.addEventListener("click", (e) => { if (e.target === billModal) billModal.classList.remove("show"); });
+  document.getElementById("billThermal").addEventListener("click", async () => {
+    try { await requestBill("thermal"); alert("Bill sent to the printer."); }
+    catch (e) { alert(e.message); }
+  });
+  document.getElementById("billBrowser").addEventListener("click", () => {
+    const copy = billPaper.cloneNode(true);
+    copy.id = "billPrint";
+    document.body.appendChild(copy);
+    document.body.classList.add("printing-bill");
+    window.print();
+    document.body.classList.remove("printing-bill");
+    copy.remove();
+  });
+
   // ---- Card Reader flow ----
   // Square Terminal: create checkout, poll until COMPLETED / CANCELED.
   async function runSquareCharge(amount) {

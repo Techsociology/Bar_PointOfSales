@@ -255,6 +255,9 @@ def init_db():
     _cc = {row["name"] for row in conn.execute("PRAGMA table_info(card_charges)")}
     if "resolution" not in _cc:
         conn.execute("ALTER TABLE card_charges ADD COLUMN resolution TEXT")
+    # // when a tab's unpaid bill was first printed; later removals on that tab are audited //
+    if "bill_printed_at" not in {row["name"] for row in conn.execute("PRAGMA table_info(tickets)")}:
+        conn.execute("ALTER TABLE tickets ADD COLUMN bill_printed_at TEXT")
     for _tbl in ("ticket_items", "order_items"):
         _cols = {row["name"] for row in conn.execute("PRAGMA table_info(%s)" % _tbl)}
         if "list_price" not in _cols:

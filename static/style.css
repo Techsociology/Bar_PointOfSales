@@ -306,7 +306,22 @@ input:focus, select:focus { outline: none; border-color: var(--amber); }
   font-family: inherit;
 }
 .pay-opt.active { background: var(--amber); color: #241a0d; border-color: var(--amber); }
-.ticket-actions { display: flex; gap: 8px; margin-top: 18px; }
+.btn-bill { width: 100%; margin-top: 18px; border-color: var(--wood-line); color: var(--text); }
+.ticket-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+/* unpaid bill: 32 characters wide like the thermal roll */
+.bill-paper {
+  background: #fff; color: #000; border-radius: 6px; padding: 14px; margin: 0 auto 12px;
+  width: max-content; max-height: 55vh; overflow-y: auto;
+  font: 13px/1.45 ui-monospace, Consolas, monospace;
+}
+.bill-paper div { width: 32ch; white-space: pre-wrap; min-height: 1.45em; }
+#billPrint { display: none; }
+@media print {
+  body.printing-bill > *:not(#billPrint) { display: none !important; }
+  body.printing-bill #billPrint { display: block; }
+  #billPrint.bill-paper { max-height: none; overflow: visible; margin: 0; padding: 0; }
+}
 .ticket-actions .btn-ghost { border-color: var(--wood-line); color: var(--text); }
 .ticket-actions-below {
   margin-top: 18px;

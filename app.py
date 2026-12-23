@@ -934,9 +934,18 @@ def api_ticket_add_item(ticket_id):
 @login_required
 def api_ticket_remove_item(ticket_id, item_id):
     conn = db.get_db()
+    removed = conn.execute(
+        "SELECT i.product_name, i.quantity, i.line_total, t.label FROM ticket_items i "
+        "JOIN tickets t ON t.id = i.ticket_id "
+        "WHERE i.id = ? AND i.ticket_id = ? AND t.bill_printed_at IS NOT NULL", (item_id, ticket_id)
+    ).fetchone()
     conn.execute(
         "DELETE FROM ticket_items WHERE id = ? AND ticket_id = ?", (item_id, ticket_id)
     )
+    if removed:
+        db.log_audit(conn, session.get("username"), "item_removed_after_bill",
+                     f"tab {ticket_id} ({removed['label']})",
+                     f"{removed['quantity']}x {removed['product_name']} ${removed['line_total']:.2f}")
     conn.commit()
     conn.close()
     return jsonify({"success": True})
@@ -1087,8 +1096,16 @@ def api_ticket_checkout(ticket_id):
 @login_required
 def api_ticket_delete(ticket_id):
     conn = db.get_db()
+    billed = conn.execute(
+        "SELECT t.label, COUNT(i.id) AS n, COALESCE(SUM(i.line_total), 0) AS amount "
+        "FROM tickets t LEFT JOIN ticket_items i ON i.ticket_id = t.id "
+        "WHERE t.id = ? AND t.bill_printed_at IS NOT NULL GROUP BY t.id", (ticket_id,)
+    ).fetchone()
     conn.execute("DELETE FROM ticket_items WHERE ticket_id = ?", (ticket_id,))
     conn.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
+    if billed and billed["n"]:
+        db.log_audit(conn, session.get("username"), "tab_deleted_after_bill",
+                     f"tab {ticket_id} ({billed['label']})", f"{billed['n']} lines, ${billed['amount']:.2f}")
     conn.commit()
     conn.close()
     return jsonify({"success": True})
@@ -2683,9 +2700,10 @@ def _receipt_price_line(label, amount):
     return f"{label:<{RECEIPT_WIDTH - len(price)}}{price}"
 
 
-def _build_receipt_lines(order, items, cfg, blocks):
+def _build_receipt_lines(order, items, cfg, blocks, bill=False):
     """Build the receipt as plain lines in block order: [{text, align, bold, big}].
-    The thermal printer and the designer preview follow the same rules."""
+    The thermal printer and the designer preview follow the same rules.
+    bill=True gives the unpaid bill: marked as not a receipt, no payment line, tip left blank."""
     lines = []
 
     def add(text="", align="left", bold=False, big=False):
@@ -2697,10 +2715,17 @@ def _build_receipt_lines(order, items, cfg, blocks):
     total    = float(order.get("total") or 0)
     subtotal = total - tip - tax + discount   # // discount first, then tax, then tip //
 
+    if bill:
+        add("NOT A RECEIPT", "center", bold=True, big=True)
+        add("UNPAID", "center", bold=True, big=True)
+
     for b in blocks:
-        if not b.get("visible"):
-            continue
         t = b["type"]
+        # // a bill without its items or amounts would be useless, so those two ignore "hidden" //
+        if not b.get("visible") and not (bill and t in ("items", "totals")):
+            continue
+        if bill and t == "payment":
+            continue
         if t == "header":
             add(cfg["bar_name"], "center", bold=True, big=True)
             if cfg["address"]:
@@ -2710,7 +2735,7 @@ def _build_receipt_lines(order, items, cfg, blocks):
         elif t == "divider":
             add("-" * RECEIPT_WIDTH)
         elif t == "order":
-            add(f"Order #{order['id']}")
+            add(f"Tab: {order['label']}" if bill else f"Order #{order['id']}")
             add(f"{order['created_at']}")
         elif t == "server":
             add(f"Server: {order.get('created_by') or 'unknown'}")
@@ -2725,14 +2750,18 @@ def _build_receipt_lines(order, items, cfg, blocks):
                 if it.get("deal_name"):
                     add(f"   * {it['deal_name']}")
         elif t == "totals":
-            if discount:
+            if discount or bill:
                 add(_receipt_price_line("Subtotal", subtotal))
+            if discount:
                 add(_receipt_price_line("Discount", -discount))
             if cfg["show_tax"] and tax:
                 add(_receipt_price_line("Tax", tax))
             if tip:
                 add(_receipt_price_line("Tip", tip))
-            add(_receipt_price_line("TOTAL", total), bold=True)
+            add(_receipt_price_line("TOTAL DUE" if bill else "TOTAL", total), bold=True)
+            if bill:
+                add("")
+                add("Tip: " + "_" * (RECEIPT_WIDTH - 5))
         elif t == "payment":
             add(f"Payment: {order.get('payment_method') or ''}")
         elif t == "notes":
@@ -2746,32 +2775,26 @@ def _build_receipt_lines(order, items, cfg, blocks):
 
 
 
-@app.route("/api/print-receipt/<int:order_id>", methods=["POST"])
-@login_required
-def print_receipt(order_id):
-    """
-    Print a receipt to a configured ESC/POS thermal printer.
-    Printer connection is read from settings:
-      receipt_printer_type  : 'network' | 'usb' | 'file' (default 'file' = OS default)
-      receipt_printer_host  : IP address (network mode)
-      receipt_printer_port  : port, default 9100 (network mode)
-      receipt_printer_vendor: USB vendor id hex e.g. '04b8' (usb mode)
-      receipt_printer_product: USB product id hex e.g. '0202' (usb mode)
-    """
-    conn  = db.get_db()
-    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-    items = conn.execute(
-        "SELECT * FROM order_items WHERE order_id = ?", (order_id,)
-    ).fetchall()
-    printer_type = db.get_setting(conn, "receipt_printer_type", "file")
-    printer_host = db.get_setting(conn, "receipt_printer_host", "")
-    printer_port = int(db.get_setting(conn, "receipt_printer_port", "9100") or 9100)
+def _receipt_cfg(conn):
+    return {
+        "bar_name": db.get_setting(conn, "receipt_bar_name", "THE BAR") or "THE BAR",
+        "address":  db.get_setting(conn, "receipt_address", ""),
+        "phone":    db.get_setting(conn, "receipt_phone", ""),
+        "footer":   db.get_setting(conn, "receipt_footer", "Thank you!"),
+        "notes":    db.get_setting(conn, "receipt_notes", ""),
+        "show_tax": db.get_setting(conn, "receipt_show_tax", "1") == "1",
+    }
+
+
+def _send_to_printer(lines):
+    """Send built receipt lines to the configured thermal printer."""
+    conn = db.get_db()
+    printer_type    = db.get_setting(conn, "receipt_printer_type", "file")
+    printer_host    = db.get_setting(conn, "receipt_printer_host", "")
+    printer_port    = int(db.get_setting(conn, "receipt_printer_port", "9100") or 9100)
     printer_vendor  = db.get_setting(conn, "receipt_printer_vendor", "")
     printer_product = db.get_setting(conn, "receipt_printer_product", "")
     conn.close()
-
-    if not order:
-        return jsonify({"error": "Order not found."}), 404
 
     if not ESCPOS_AVAILABLE:
         if _escpos_error == "not_installed":
@@ -2796,21 +2819,6 @@ def print_receipt(order_id):
             # 'file' mode — prints to OS default printer via lp/print
             p = escpos_printer.File("/dev/usb/lp0")
 
-        # --- Format receipt (order/visibility from the Receipt Designer) ---
-        conn2 = db.get_db()
-        cfg = {
-            "bar_name": db.get_setting(conn2, "receipt_bar_name", "THE BAR") or "THE BAR",
-            "address":  db.get_setting(conn2, "receipt_address", ""),
-            "phone":    db.get_setting(conn2, "receipt_phone", ""),
-            "footer":   db.get_setting(conn2, "receipt_footer", "Thank you!"),
-            "notes":    db.get_setting(conn2, "receipt_notes", ""),
-            "show_tax": db.get_setting(conn2, "receipt_show_tax", "1") == "1",
-        }
-        blocks = _load_receipt_blocks(conn2)
-        conn2.close()
-        lines = _build_receipt_lines(
-            dict(order), [dict(it) for it in items], cfg, blocks
-        )
         for ln in lines:
             p.set(align=ln["align"], bold=ln["bold"], double_height=ln["big"], double_width=ln["big"])
             p.text(ln["text"] + "\n")
@@ -2820,6 +2828,61 @@ def print_receipt(order_id):
         return jsonify({"success": True})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/print-receipt/<int:order_id>", methods=["POST"])
+@login_required
+def print_receipt(order_id):
+    """
+    Print a receipt to a configured ESC/POS thermal printer.
+    Printer connection is read from settings:
+      receipt_printer_type  : 'network' | 'usb' | 'file' (default 'file' = OS default)
+      receipt_printer_host  : IP address (network mode)
+      receipt_printer_port  : port, default 9100 (network mode)
+      receipt_printer_vendor: USB vendor id hex e.g. '04b8' (usb mode)
+      receipt_printer_product: USB product id hex e.g. '0202' (usb mode)
+    """
+    conn  = db.get_db()
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if not order:
+        conn.close()
+        return jsonify({"error": "Order not found."}), 404
+    items = conn.execute("SELECT * FROM order_items WHERE order_id = ?", (order_id,)).fetchall()
+    lines = _build_receipt_lines(dict(order), [dict(it) for it in items], _receipt_cfg(conn), _load_receipt_blocks(conn))
+    conn.close()
+    return _send_to_printer(lines)
+
+
+@app.route("/api/ticket/<int:ticket_id>/bill", methods=["POST"])
+@login_required
+def api_ticket_bill(ticket_id):
+    """The unpaid bill for a tab, from the items saved on the server. Saves no order and takes no money.
+    action "open" (preview, audited) or "thermal" (send that bill to the printer)."""
+    data = request.get_json(silent=True) or {}
+    conn = db.get_db()
+    ticket = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+    items = [dict(r) for r in conn.execute("SELECT * FROM ticket_items WHERE ticket_id = ?", (ticket_id,))]
+    if not ticket or not items:
+        conn.close()
+        return jsonify({"error": "There is nothing on this tab to print."}), 400
+    subtotal = sum(it["line_total"] for it in items)
+    discount = min(_clean_amount(data.get("discount")), subtotal)
+    taxable  = subtotal - discount
+    tax      = _tax_on(taxable, float(db.get_setting(conn, "tax_rate", "0") or 0) / 100)
+    total    = round(taxable + tax, 2)
+    bill = {"label": ticket["label"], "created_at": db.now_iso(), "created_by": session.get("username"),
+            "tip": 0, "tax": tax, "discount": discount, "total": total, "note": ""}
+    lines = _build_receipt_lines(bill, items, _receipt_cfg(conn), _load_receipt_blocks(conn), bill=True)
+    if data.get("action") != "thermal":
+        conn.execute("UPDATE tickets SET bill_printed_at = COALESCE(bill_printed_at, ?) WHERE id = ?",
+                     (db.now_iso(), ticket_id))
+        db.log_audit(conn, session.get("username"), "bill_printed", f"tab {ticket_id} ({ticket['label']})",
+                     f"{len(items)} lines, total ${total:.2f}")
+    conn.close()
+    if data.get("action") == "thermal":
+        return _send_to_printer(lines)
+    return jsonify({"success": True, "lines": lines})
+
 
 @app.route("/admin/receipt-printer", methods=["GET", "POST"])
 @admin_required
