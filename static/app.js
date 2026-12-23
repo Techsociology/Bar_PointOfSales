@@ -705,19 +705,36 @@
   }
 
   // what the customer actually pays: MUST match the server (discount first, then tax, then tip) //
+  function orderTax() {
+    const taxable = Math.max(0, getSubtotal() - (activeTicket().discountAmount || 0));
+    // whole cents, halves round up: same rule as the server's _tax_on //
+    return Math.round(Math.round(taxable * 100) * (window.__TAX_RATE__ || 0) / 100 + 1e-7) / 100;
+  }
+
   function orderTotal() {
-    const t = activeTicket();
-    const taxable = Math.max(0, getSubtotal() - (t.discountAmount || 0));
-    const tax     = Math.round(taxable * ((window.__TAX_RATE__ || 0) / 100) * 100) / 100;
-    return Math.max(0, taxable + tax + tipAmount);
+    const taxable = Math.max(0, getSubtotal() - (activeTicket().discountAmount || 0));
+    return Math.round(Math.max(0, taxable + orderTax() + tipAmount) * 100) / 100;
+  }
+
+  // every number under the item list is written here, so they can't disagree //
+  function renderTotals() {
+    const tax = orderTax();
+    const off = Math.min(activeTicket().discountAmount || 0, getSubtotal());
+    [["Discount", off, "-"], ["Tip", tipAmount, ""]].forEach(([name, value, sign]) => {
+      document.getElementById("ticket" + name).textContent = sign + money(value);
+      document.getElementById("ticket" + name + "Row").style.display = value > 0 ? "" : "none";
+    });
+    document.getElementById("ticketSubtotal").textContent = money(getSubtotal());
+    document.getElementById("ticketTax").textContent = money(tax);
+    document.getElementById("ticketTaxRow").style.display = tax > 0 ? "" : "none";
+    ticketTotalEl.textContent = money(orderTotal());
   }
 
   function updateTip(amount) {
     tipAmount = Math.max(0, parseFloat(amount) || 0);
     activeTicket().tipAmount = tipAmount;
     if (tipDisplayEl) tipDisplayEl.textContent = money(tipAmount);
-    const disc = activeTicket().discountAmount || 0;
-    ticketTotalEl.textContent = money(Math.max(0, getSubtotal() - disc + tipAmount));
+    renderTotals();
     if (splitMode) dropSplit();
   }
 
@@ -1154,9 +1171,7 @@
     } else {
       compDisplay.style.display = "none";
     }
-    // Recompute total display
-    const total = Math.max(0, subtotal - discountAmount + tipAmount);
-    ticketTotalEl.textContent = money(total);
+    renderTotals();
     if (splitMode) dropSplit();
   }
 
@@ -1166,8 +1181,7 @@
     if (compCustomEl) compCustomEl.value = "";
     if (compDisplay) compDisplay.style.display = "none";
     document.querySelectorAll(".comp-preset").forEach(b => b.classList.remove("active"));
-    const subtotal = getSubtotal();
-    ticketTotalEl.textContent = money(Math.max(0, subtotal + tipAmount));
+    renderTotals();
     if (splitMode) dropSplit();
   }
 

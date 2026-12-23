@@ -12,6 +12,7 @@ import uuid
 import urllib.request
 import urllib.error
 from functools import wraps
+from decimal import Decimal, ROUND_HALF_UP
 from datetime import datetime, timedelta
 
 
@@ -759,7 +760,7 @@ def api_create_order():
     subtotal  = sum(it["line_total"] for it in items)
     tax_rate  = float(db.get_setting(conn, "tax_rate", "0") or "0") / 100.0
     taxable   = max(0.0, subtotal - discount)
-    tax       = round(taxable * tax_rate, 2)
+    tax       = _tax_on(taxable, tax_rate)
     total     = round(max(0.0, taxable + tax + tip), 2)
 
     cur = conn.cursor()
@@ -1003,7 +1004,7 @@ def api_ticket_checkout(ticket_id):
     subtotal  = sum(it["line_total"] for it in items)
     tax_rate  = float(db.get_setting(conn, "tax_rate", "0") or "0") / 100.0
     taxable   = max(0.0, subtotal - discount)
-    tax       = round(taxable * tax_rate, 2)
+    tax       = _tax_on(taxable, tax_rate)
     total     = round(max(0.0, taxable + tax + tip), 2)
 
     # Build note
@@ -2070,6 +2071,11 @@ def _clean_amount(value, default=0.0):
     if not math.isfinite(v) or v < 0:
         return default
     return v
+
+def _tax_on(taxable, rate):
+    """Tax in whole cents with halves rounded up, exactly as the register shows it (app.js orderTax)."""
+    cents = Decimal(str(round(taxable, 2))) * Decimal(str(round(rate * 100, 4)))
+    return float((cents / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 def _split_error(splits):
     """A split must be a list of parts with a real, non-negative amount. (A negative part could make the

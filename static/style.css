@@ -275,6 +275,13 @@ input:focus, select:focus { outline: none; border-color: var(--amber); }
 .ti-row { display: flex; justify-content: space-between; gap: 10px; }
 .ti-mod { padding-left: 14px; color: var(--text-dim); font-size: 12px; }
 .ti-remove { color: var(--danger); cursor: pointer; font-size: 11px; padding-left: 14px; }
+.ticket-sum-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
 .ticket-total-row {
   display: flex;
   justify-content: space-between;
